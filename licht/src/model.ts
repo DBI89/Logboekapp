@@ -1113,3 +1113,17 @@ export function signalen(p: Project) {
   if (eind.length) uit.push({ soort: "eindoordeel_nodig", tekst: `${meer(eind.length, "raakvlakafspraak wacht", "raakvlakafspraken wachten")} op het eindoordeel`, tab: "raakvlak" });
   return uit;
 }
+
+export function wijzigProjectgegevens(p: Project, wie: string, g: { naam?: string; nummer?: string; opdrachtgever?: string; inboxDrempel?: number }) {
+  alleenOL(p, wie, "wijzigt de projectgegevens");
+  if (g.naam !== undefined) {
+    if (!g.naam.trim()) throw new Fout("Projectnaam is verplicht");
+    p.meta.naam = g.naam.trim();
+  }
+  if (g.nummer !== undefined) p.meta.nummer = g.nummer.trim();
+  if (g.opdrachtgever !== undefined) p.meta.opdrachtgever = g.opdrachtgever.trim();
+  if (g.inboxDrempel !== undefined) {
+    if (!Number.isInteger(g.inboxDrempel) || g.inboxDrempel < 1) throw new Fout("Termijn moet een heel aantal werkdagen zijn");
+    p.inboxDrempel = g.inboxDrempel;
+  }
+}

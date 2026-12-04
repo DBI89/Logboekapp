@@ -234,3 +234,28 @@ describe("bestand", () => {
     expect(() => m.leesProject('{"iets":1}')).toThrow("Dit is geen logboekbestand");
   });
 });
+
+describe("voorbeeldproject", () => {
+  it("is volledig en goed te bewaren", async () => {
+    const { maakVoorbeeld } = await import("../src/voorbeeld");
+    const p = maakVoorbeeld();
+    expect(p.registraties.map((r) => `${r.nummer}:${r.status}`).sort()).toEqual([
+      "AF-0001:ter_goedkeuring", "IS-0001:open", "OK-0001:goedgekeurd", "RV-0001:afgestemd", "RV-0002:concept", "WZ-0001:concept",
+    ]);
+    expect(p.meldingen).toHaveLength(4);
+    expect(p.documenten.map((d) => d.nummer).sort()).toEqual(["TN-NOT-001", "VN-NOT-001", "VN-NOT-002"]);
+    expect(m.signalen(p).map((s) => s.soort)).toContain("inbox_te_lang");
+    expect(m.leesProject(m.schrijfProject(p))).toEqual(p);
+  });
+});
+
+describe("projectgegevens", () => {
+  it("alleen de ontwerpleider wijzigt naam, nummer en inbox-termijn", () => {
+    const { p, ol, tl } = basis();
+    expect(() => m.wijzigProjectgegevens(p, tl, { naam: "x" })).toThrow("Alleen de ontwerpleider");
+    expect(() => m.wijzigProjectgegevens(p, ol, { naam: " " })).toThrow("Projectnaam is verplicht");
+    m.wijzigProjectgegevens(p, ol, { naam: "Viaduct Zuid", nummer: "P-2", opdrachtgever: "RWS", inboxDrempel: 3 });
+    expect(p.meta).toEqual({ naam: "Viaduct Zuid", nummer: "P-2", opdrachtgever: "RWS" });
+    expect(p.inboxDrempel).toBe(3);
+  });
+});
