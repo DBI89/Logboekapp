@@ -12,7 +12,9 @@
     "seed": "tsx src/seed/cli.ts",
     "e2e": "playwright test --trace off",
     "build:browser": "vite build",
-    "preview:browser": "vite preview --port 4173"
+    "preview:browser": "vite preview --port 4173",
+    "build:licht": "node licht/bouw.mjs",
+    "e2e:licht": "node licht/bouw.mjs && playwright test -c licht/playwright.config.ts --trace off"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",
@@ -45,6 +47,7 @@
     "tsx": "^4.23.15",
     "typescript": "^5",
     "vite": "^6.4.6",
-    "vitest": "^3.2.7"
+    "vitest": "^3.2.7",
+    "xlsx": "^0.18.5"
   }
 }

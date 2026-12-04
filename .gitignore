@@ -45,3 +45,6 @@ next-env.d.ts
 test-results/
 playwright-report/
 *.log
+
+# lichte versie: alleen het losse HTML-bestand bewaren
+/licht/dist/artifact.html
