@@ -11,6 +11,7 @@
     "db:generate": "drizzle-kit generate",
     "seed": "tsx src/seed/cli.ts",
     "e2e": "playwright test --trace off",
+    "e2e:portaal": "vite build && playwright test -c playwright.portaal.config.ts --trace off",
     "build:browser": "vite build",
     "preview:browser": "vite preview --port 4173"
   },

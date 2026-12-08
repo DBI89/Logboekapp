@@ -3,6 +3,7 @@ import { objectBoom, type ObjectKnoop } from "@/domain/objecten";
 import { registratiesOpObjectBoom } from "@/domain/registraties";
 import { projectLeden } from "@/lib/sessie";
 import { ObjectBoom, type BoomKnoop } from "@/components/ObjectBoom";
+import { beperkBoom, filterVoor } from "@/lib/portaalFilter";
 
 export default async function Objecten({ params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await params;
@@ -14,7 +15,8 @@ export default async function Objecten({ params }: { params: Promise<{ projectId
     eigenaar: k.effectieveEigenaarId ? namen.get(k.effectieveEigenaarId) ?? null : k.eigenaarOrganisatie,
     geerfd: !k.eigenaarId, aantal: telling.get(k.id) ?? 0, kinderen: k.kinderen.map(omzet),
   });
-  const boom = (await objectBoom(db, projectId)).map(omzet);
+  // In het portaal met een gekozen object: alleen dat object en wat eronder ligt (zonder filter ongewijzigd).
+  const boom = beperkBoom((await objectBoom(db, projectId)).map(omzet), filterVoor(projectId)?.objectIds ?? null);
   return (
     <div className="space-y-5">
       <header>

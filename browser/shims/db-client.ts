@@ -34,7 +34,7 @@ async function open(): Promise<PGlite> {
   }
 }
 
-async function maak(): Promise<Db> {
+async function maak(demo: boolean): Promise<Db> {
   const client = await open();
   const d = drizzle(client, { schema }) as unknown as Db;
   const { rows } = await client.query<{ t: string | null }>("select to_regclass('public.projecten')::text as t");
@@ -52,12 +52,13 @@ async function maak(): Promise<Db> {
     await client.exec(migraties[naam]);
     await client.query("insert into browser_migraties (naam) values ($1)", [naam]);
   }
-  if (nieuw) await seedDemo(d);
+  if (nieuw && demo) await seedDemo(d);
   return d;
 }
 
-export function getDb(): Promise<Db> {
-  db ??= maak();
+/** De eerste aanroep bepaalt de database; in het portaal (demo: false) zonder demodata. */
+export function getDb({ demo = true }: { demo?: boolean } = {}): Promise<Db> {
+  db ??= maak(demo);
   return db;
 }
 

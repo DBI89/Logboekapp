@@ -4,6 +4,9 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react
 import { router } from "./router";
 import { Omleiding, NietGevonden } from "./shims/next-navigation";
 import { getDb, wisDemo, bewaardInBrowser } from "./shims/db-client";
+import { verbindPortaal, type Portaal } from "@/portaal/portaalClient";
+import { PORTAAL_OPTIES, startInPortaal, type PortaalStart } from "./portaal";
+import { PortaalBalk, PortaalFout } from "./PortaalBalk";
 
 import Start from "@/app/page";
 import ProjectLayout from "@/app/(app)/project/[projectId]/layout";
@@ -117,16 +120,20 @@ function DemoBalk({ melding }: { melding: string | null }) {
   );
 }
 
-function Laden() {
+function Laden({ portaal = false }: { portaal?: boolean }) {
   return (
     <div className="mx-auto max-w-md p-8 text-sm text-grijs">
       <p className="text-base font-semibold text-navy">Ontwerp logboek wordt klaargezet…</p>
-      <p className="mt-2">De eerste keer bouwt de demo een database met voorbeelddata op in je browser. Dat duurt ongeveer tien seconden; daarna gaat het direct.</p>
+      {portaal ? (
+        <p className="mt-2">Objecten en registraties uit het Projectportaal worden ingelezen.</p>
+      ) : (
+        <p className="mt-2">De eerste keer bouwt de demo een database met voorbeelddata op in je browser. Dat duurt ongeveer tien seconden; daarna gaat het direct.</p>
+      )}
     </div>
   );
 }
 
-function App() {
+function App({ portaal }: { portaal?: { portaal: Portaal; start: PortaalStart } }) {
   const pad = useSyncExternalStore(router.abonneer, router.pad);
   const versie = useSyncExternalStore(router.abonneer, router.versie);
   const [inhoud, setInhoud] = useState<ReactNode>(null);
@@ -166,8 +173,9 @@ function App() {
 
   return (
     <>
-      <DemoBalk melding={melding} />
-      {inhoud ?? <Laden />}
+      {portaal ? <PortaalBalk portaal={portaal.portaal} start={portaal.start} /> : <DemoBalk melding={melding} />}
+      {portaal && melding && <div role="status" className="px-4 py-1 text-xs font-medium text-navy">{melding}</div>}
+      {inhoud ?? <Laden portaal={!!portaal} />}
       {laden && inhoud && <div aria-hidden className="fixed inset-x-0 top-0 z-50 h-0.5 animate-pulse bg-mint" />}
     </>
   );
@@ -190,5 +198,34 @@ document.addEventListener("submit", (e) => {
   router.ga(`${router.pad().split("?")[0]}?${q}`);
 });
 
-getDb().catch((e) => console.error(e));
-createRoot(document.getElementById("app")!).render(<App />);
+const root = createRoot(document.getElementById("app")!);
+
+/** Zonder portaalcontext precies zoals altijd; in het portaal eerst project, objecten en registraties klaarzetten. */
+async function opstarten() {
+  let portaal: Portaal | null = null;
+  try {
+    portaal = await verbindPortaal(PORTAAL_OPTIES);
+  } catch (e) {
+    console.error(e);
+  }
+  if (!portaal) {
+    getDb().catch((e) => console.error(e));
+    root.render(<App />);
+    return;
+  }
+  root.render(<Laden portaal />);
+  let start: PortaalStart;
+  try {
+    start = await startInPortaal(portaal, await getDb({ demo: false }));
+  } catch (e) {
+    console.error(e);
+    const melding = e instanceof Error && e.message ? e.message : "Onbekende fout.";
+    root.render(<PortaalFout portaal={portaal} melding={melding} />);
+    return;
+  }
+  // Na elke actie ververst de router (revalidatePath); de bewaarder schrijft dan na 1 s de samenvatting.
+  router.abonneer(() => start.bewaarder.plan());
+  router.ga(start.filterNaam != null ? `/project/${start.projectId}/objecten` : `/project/${start.projectId}`);
+  root.render(<App portaal={{ portaal, start }} />);
+}
+void opstarten();

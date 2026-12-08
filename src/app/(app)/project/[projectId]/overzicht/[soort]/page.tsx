@@ -13,6 +13,8 @@ import { NieuweRegistratie } from "@/components/NieuweRegistratie";
 import { NaarPaneel } from "@/components/NaarPaneel";
 import { registratieWeergave } from "@/components/RegistratieWeergave";
 import type { RegistratieType } from "@/domain/types";
+import { geraakteObjectenVan } from "@/domain/registraties";
+import { binnenFilter, filterVoor } from "@/lib/portaalFilter";
 
 const d = (r: OverzichtRij, k: string) => (r.details[k] as string | undefined) ?? "";
 const instemming = (r: OverzichtRij) => {
@@ -63,7 +65,12 @@ export default async function Overzicht({ params, searchParams }: { params: Prom
   const db = await getDb();
   const actor = await huidigeActor(projectId);
   const beoordelaar = await magBeoordelen(db, actor);
-  const rijen = await overzicht(db, projectId, s.type);
+  let rijen = await overzicht(db, projectId, s.type);
+  const portaal = filterVoor(projectId);
+  if (portaal) {
+    const geraakt = await geraakteObjectenVan(db, projectId, rijen.map((r) => r.id));
+    rijen = rijen.filter((r) => binnenFilter(geraakt.get(r.id), portaal.objectIds));
+  }
   const namen = new Map((await projectLeden(projectId)).map((l) => [l.id, l.naam]));
   const extra = EXTRA[s.type];
   const kolommen: TabelKolom[] = [
