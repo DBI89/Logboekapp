@@ -4,7 +4,9 @@ import { maakTestDb } from "@/db/test-db";
 import type { Db } from "@/db/client";
 import { registraties } from "@/db/schema";
 import type { Portaal } from "@/portaal/portaalClient";
-import { isPortaalModus, zetPortaalFilter, zetPortaalModus } from "@/lib/portaalFilter";
+import { isAlleenLezen, isPortaalModus, zetAlleenLezen, zetPortaalFilter, zetPortaalModus } from "@/lib/portaalFilter";
+import { actie } from "@/lib/acties";
+import { hydrateerRegistraties, zorgVoorPortaalProject } from "@/domain/portaalSync";
 import { leesBron, startInPortaal } from "../../browser/portaal";
 import { maakStructuur, portaalVoor } from "./portaalHulp";
 
@@ -16,10 +18,11 @@ beforeEach(async () => {
   s = maakStructuur();
   zetPortaalFilter(null);
   zetPortaalModus(false);
+  zetAlleenLezen(false);
 });
 
 const samPad = () => `projecten/${s.projectId}/samenvattingen/logboek`;
-const staatPad = () => `projecten/${s.projectId}/appstaat/logboek-0`;
+const staatPad = () => `projecten/${s.projectId}/appstaat/logboek`; // wijzer (Ruling 24)
 const bron = () => ({
   app: "logboek",
   bijgewerkt: "2026-12-01T10:00:00.000Z",
@@ -77,5 +80,84 @@ describe("startInPortaal", () => {
     const { portaal, docs } = await portaalVoor(s, null, { [samPad()]: kapot });
     await startInPortaal(portaal, db);
     expect(docs.get(samPad())).toEqual(kapot);
+  });
+});
+
+// Eindreview item 2 (Ruling 23): een lokaal syncmerk per project voorkomt dat oude browsergegevens nieuwere
+// portaalgegevens overschrijven.
+describe("syncmerk: oude browsergegevens en nieuwere portaalgegevens", () => {
+  const nieuwer = () => ({
+    app: "logboek",
+    bijgewerkt: "2026-12-08T09:00:00.000Z",
+    registraties: [
+      { nummer: "IS-0001", type: "issue", titel: "Sparing (opnieuw ingelezen)", status: "opgelost", datum: "2026-11-03", objectIds: [s.o.GVPK.id] },
+      { nummer: "IS-0007", type: "issue", titel: "Nieuw in het portaal", status: "open", datum: "2026-12-01", objectIds: [s.o.GD.id] },
+    ],
+  });
+  const nummers = async (projectId: string) =>
+    (await db.select().from(registraties).where(eq(registraties.projectId, projectId))).map((r) => r.nummer).sort();
+
+  it("ongewijzigd portaal (gelijk aan het merk): gewoon starten, niet alleen-lezen", async () => {
+    const eerste = await portaalVoor(s, null, { [samPad()]: bron() });
+    await startInPortaal(eerste.portaal, db);
+    const tweede = await portaalVoor(s, null, { [samPad()]: eerste.docs.get(samPad()) });
+    const start = await startInPortaal(tweede.portaal, db);
+    expect(start.alleenLezen).toBe(false);
+    expect(isAlleenLezen()).toBe(false);
+  });
+
+  it("nieuwere portaalgegevens: niets schrijven, alleen-lezen; overnemen vervangt de registraties en heft alleen-lezen op", async () => {
+    const eerste = await portaalVoor(s, null, { [samPad()]: bron() });
+    const s1 = await startInPortaal(eerste.portaal, db);
+    expect(await nummers(s1.projectId)).toEqual(["IS-0001", "RV-0001", "WZ-0001"]);
+
+    // Het portaal is intussen teruggezet (bijv. seed opnieuw ingelezen) of elders bijgewerkt.
+    const tweede = await portaalVoor(s, null, { [samPad()]: nieuwer() });
+    const voor = JSON.stringify([...tweede.docs]);
+    const start = await startInPortaal(tweede.portaal, db, { wacht: 5 });
+    expect(start.alleenLezen).toBe(true);
+    expect(isAlleenLezen()).toBe(true);
+    expect(JSON.stringify([...tweede.docs])).toBe(voor);
+    start.bewaarder.plan();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(await start.bewaarder.nu()).toBe(true);
+    expect(JSON.stringify([...tweede.docs])).toBe(voor);
+    // Wijzigen is uitgeschakeld.
+    const res = await actie(async () => "gewijzigd");
+    expect(res.ok).toBe(false);
+    expect(await nummers(start.projectId)).toEqual(["IS-0001", "RV-0001", "WZ-0001"]);
+
+    // "Gegevens uit het portaal overnemen"
+    await start.neemOver();
+    expect(isAlleenLezen()).toBe(false);
+    expect(await nummers(start.projectId)).toEqual(["IS-0001", "IS-0007"]);
+    const [is1] = await db.select().from(registraties).where(eq(registraties.nummer, "IS-0001"));
+    expect(is1.status).toBe("opgelost");
+    expect((await actie(async () => "ok")).ok).toBe(true);
+
+    // Daarna is het merk bijgewerkt: een volgende start met hetzelfde portaal is gewoon.
+    const derde = await portaalVoor(s, null, { [samPad()]: nieuwer() });
+    expect((await startInPortaal(derde.portaal, db)).alleenLezen).toBe(false);
+  });
+
+  it("lokale registraties zonder merk (oudere versie) en een andere portaalsamenvatting: alleen-lezen", async () => {
+    const { projectId, actor } = await zorgVoorPortaalProject(db, s);
+    await hydrateerRegistraties(db, actor, projectId, bron() as Parameters<typeof hydrateerRegistraties>[3], s);
+    const { portaal, docs } = await portaalVoor(s, null, { [samPad()]: nieuwer() });
+    const voor = JSON.stringify([...docs]);
+    const start = await startInPortaal(portaal, db);
+    expect(start.alleenLezen).toBe(true);
+    expect(JSON.stringify([...docs])).toBe(voor);
+  });
+
+  it("na een geslaagde opslag volgt het merk: een eigen wijziging maakt de volgende start niet alleen-lezen", async () => {
+    const eerste = await portaalVoor(s, null, { [samPad()]: bron() });
+    const s1 = await startInPortaal(eerste.portaal, db, { wacht: 5 });
+    await db.update(registraties).set({ titel: "Lokaal gewijzigd" }).where(eq(registraties.nummer, "IS-0001"));
+    expect(await s1.bewaarder.nu()).toBe(true);
+    const opgeslagen = eerste.docs.get(samPad()) as ReturnType<typeof bron>;
+    expect(opgeslagen.registraties.find((r) => r.nummer === "IS-0001")?.titel).toBe("Lokaal gewijzigd");
+    const tweede = await portaalVoor(s, null, { [samPad()]: opgeslagen });
+    expect((await startInPortaal(tweede.portaal, db)).alleenLezen).toBe(false);
   });
 });

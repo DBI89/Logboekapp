@@ -43,3 +43,17 @@ let modus = false;
 /** Draait de app in het portaal? Alleen browser/portaal.ts zet dit; in Next en los geopend altijd false. */
 export const zetPortaalModus = (aan: boolean) => void (modus = aan);
 export const isPortaalModus = () => modus;
+
+// Alleen lezen in het portaal (Ruling 23): het portaal heeft andere (nieuwere) logboekgegevens dan deze browser.
+// Dan schrijft de app niets naar het portaal en weigert elke actie, tot de gebruiker de portaalgegevens overneemt.
+let alleenLezen = false;
+const alleenLezenLuisteraars = new Set<() => void>();
+export function zetAlleenLezen(aan: boolean) {
+  alleenLezen = aan;
+  alleenLezenLuisteraars.forEach((l) => l());
+}
+export const isAlleenLezen = () => alleenLezen;
+export function abonneerAlleenLezen(l: () => void) {
+  alleenLezenLuisteraars.add(l);
+  return () => void alleenLezenLuisteraars.delete(l);
+}

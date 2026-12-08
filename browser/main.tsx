@@ -4,7 +4,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react
 import { router } from "./router";
 import { Omleiding, NietGevonden } from "./shims/next-navigation";
 import { getDb, wisDemo, bewaardInBrowser } from "./shims/db-client";
-import { verbindPortaal, type Portaal } from "@/portaal/portaalClient";
+import { heeftPortaalContext, toonPortaalOnbereikbaar, verbindPortaal, type Portaal } from "@/portaal/portaalClient";
 import { PORTAAL_OPTIES, startInPortaal, type PortaalStart } from "./portaal";
 import { PortaalBalk, PortaalFout } from "./PortaalBalk";
 
@@ -207,6 +207,11 @@ async function opstarten() {
     portaal = await verbindPortaal(PORTAAL_OPTIES);
   } catch (e) {
     console.error(e);
+  }
+  if (!portaal && heeftPortaalContext()) {
+    // Vanuit het portaal geopend, maar het portaal is niet bereikbaar: geen demo met voorbeelddata.
+    toonPortaalOnbereikbaar({ basis: PORTAAL_OPTIES.basis });
+    return;
   }
   if (!portaal) {
     getDb().catch((e) => console.error(e));

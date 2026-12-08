@@ -1,8 +1,23 @@
 // Koppeling met het Projectportaal: het logboekproject bij een portaalproject, objecten uit de projectstructuur
 // (via de OTL-csv van de portaalclient) en registraties eenmalig uit de logboek-samenvatting van het portaal.
-import { and, count, eq, inArray, sql } from "drizzle-orm";
+import { and, count, eq, inArray, or, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
-import { fasen, gebruikers, nummerteller, objecten, projecten, projectleden, raakvlakKanten, registraties, registratieKoppelingen } from "@/db/schema";
+import {
+  documentUitsluitingen,
+  fasen,
+  gebruikers,
+  historie,
+  nummerteller,
+  objecten,
+  projecten,
+  projectleden,
+  raakvlakKanten,
+  registraties,
+  registratieBronnen,
+  registratieKoppelingen,
+  registratieRelaties,
+  voortgang,
+} from "@/db/schema";
 import type { Projectstructuur } from "@/portaal/portaalClient";
 import { SOORTEN } from "@/lib/soorten";
 import { logHistorie } from "./historie";
@@ -213,13 +228,86 @@ export async function startPortaalProject(
   structuur: Projectstructuur,
   otlCsv: string,
   samenvatting: Bron,
-): Promise<{ projectId: string; actor: Actor; gehydrateerd: number }> {
+): Promise<{ projectId: string; actor: Actor; gehydrateerd: number; lokaalVoor: number }> {
   return db.transaction(async (txRaw) => {
     const tx = txRaw as unknown as Db;
     const { projectId, actor } = await zorgVoorPortaalProject(tx, structuur);
     await synchroniseerObjecten(tx, actor, projectId, otlCsv);
+    const lokaalVoor = await aantalRegistraties(tx, projectId);
     const gehydrateerd = await hydrateerRegistraties(tx, actor, projectId, samenvatting, structuur);
-    return { projectId, actor, gehydrateerd };
+    return { projectId, actor, gehydrateerd, lokaalVoor };
+  });
+}
+
+export async function aantalRegistraties(db: Db, projectId: string): Promise<number> {
+  const [{ aantal }] = await db.select({ aantal: count() }).from(registraties).where(eq(registraties.projectId, projectId));
+  return aantal;
+}
+
+// ---------- syncmerk (Ruling 23) ----------
+// Per project een merk in deze browserdatabase: een hash van de registraties in de laatste samenvatting die naar het
+// portaal geschreven of eruit overgenomen is. Wijkt de samenvatting in het portaal daarvan af, dan heeft het portaal
+// andere (nieuwere) gegevens en mag deze browser er niet overheen schrijven. Het merk staat in dezelfde database als
+// de registraties: wordt die gewist, dan is ook het merk weg.
+
+/** Stabiele hash (SHA-256, hex) van de registraties van een samenvatting; volgorde en objectvolgorde tellen niet. */
+export async function syncMerk(samenvatting: Bron): Promise<string> {
+  const rs = (Array.isArray(samenvatting?.registraties) ? samenvatting.registraties : [])
+    .filter((r) => r && typeof r === "object")
+    .map((r) => [
+      tekst(r.nummer),
+      tekst(r.type),
+      tekst(r.titel),
+      tekst(r.status),
+      tekst(r.datum),
+      (Array.isArray(r.objectIds) ? r.objectIds.map(tekst) : []).sort(),
+    ])
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const bytes = new TextEncoder().encode(JSON.stringify(rs));
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+const maakMerkTabel = (db: Db) =>
+  db.execute(sql`create table if not exists portaal_syncmerk (project_id uuid primary key, merk text not null, op timestamptz not null default now())`);
+
+export async function leesSyncMerk(db: Db, projectId: string): Promise<string | null> {
+  await maakMerkTabel(db);
+  const res = (await db.execute(sql`select merk from portaal_syncmerk where project_id = ${projectId}`)) as unknown as { rows: { merk: string }[] };
+  return res.rows[0]?.merk ?? null;
+}
+
+export async function zetSyncMerk(db: Db, projectId: string, merk: string): Promise<void> {
+  await maakMerkTabel(db);
+  await db.execute(
+    sql`insert into portaal_syncmerk (project_id, merk) values (${projectId}, ${merk}) on conflict (project_id) do update set merk = excluded.merk, op = now()`,
+  );
+}
+
+/**
+ * "Gegevens uit het portaal overnemen": de registraties van dit project (met hun koppelingen, historie, voortgang en
+ * relaties) worden vervangen door die uit de samenvatting van het portaal, in één transactie. De nummering volgt de
+ * overgenomen nummers. Geeft het aantal overgenomen registraties.
+ */
+export async function vervangRegistratiesUitPortaal(db: Db, structuur: Projectstructuur, samenvatting: Bron): Promise<number> {
+  return db.transaction(async (txRaw) => {
+    const tx = txRaw as unknown as Db;
+    const { projectId, actor } = await zorgVoorPortaalProject(tx, structuur);
+    const ids = (await tx.select({ id: registraties.id }).from(registraties).where(eq(registraties.projectId, projectId))).map((r) => r.id);
+    if (ids.length) {
+      await tx.delete(voortgang).where(inArray(voortgang.registratieId, ids));
+      await tx.delete(documentUitsluitingen).where(inArray(documentUitsluitingen.registratieId, ids));
+      await tx.delete(raakvlakKanten).where(inArray(raakvlakKanten.registratieId, ids));
+      await tx.delete(registratieBronnen).where(inArray(registratieBronnen.registratieId, ids));
+      await tx.delete(registratieRelaties).where(or(inArray(registratieRelaties.vanId, ids), inArray(registratieRelaties.naarId, ids)));
+      await tx.delete(registratieKoppelingen).where(inArray(registratieKoppelingen.registratieId, ids));
+      await tx.delete(historie).where(and(eq(historie.projectId, projectId), eq(historie.entiteit, "registratie"), inArray(historie.entiteitId, ids)));
+      await tx.update(registraties).set({ vervangenDoorId: null }).where(eq(registraties.projectId, projectId));
+      await tx.delete(registraties).where(eq(registraties.projectId, projectId));
+    }
+    const soorten = SOORTEN.map((x) => x.type as string);
+    await tx.delete(nummerteller).where(and(eq(nummerteller.projectId, projectId), inArray(nummerteller.soort, soorten)));
+    return hydrateerRegistraties(tx, actor, projectId, samenvatting, structuur);
   });
 }
 

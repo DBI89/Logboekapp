@@ -96,11 +96,11 @@ test.beforeAll(async () => {
 });
 test.afterAll(() => void server?.close());
 
-async function open(page: Page, { docs = { [SPAD]: structuur() } as Record<string, unknown>, objectId = null as string | null, context = true } = {}) {
+async function open(page: Page, { docs = { [SPAD]: structuur() } as Record<string, unknown>, objectId = null as string | null, context = true, hash = "" } = {}) {
   const fouten: string[] = [];
   page.on("pageerror", (e) => fouten.push(e.message));
   await page.addInitScript(injecteer, { docs, context: context ? { projectId: PID, objectId } : null });
-  await page.goto(`${basis}/apps/logboek/index.html`);
+  await page.goto(`${basis}/apps/logboek/index.html${hash}`);
   return fouten;
 }
 const docs = (page: Page) =>
@@ -130,7 +130,7 @@ test("met context, lege database: objecten uit de structuur, ← Portaal, geen h
   await expect(page.locator(".filterbalk")).toHaveCount(0);
 
   await page.getByRole("button", { name: "← Portaal" }).click();
-  await page.waitForURL(`${basis}/index.html`);
+  await page.waitForURL(`${basis}/index.html#start`);
   expect(fouten).toEqual([]);
 });
 
@@ -143,7 +143,7 @@ test("geen samenvatting in het portaal en een lege database: de start schrijft n
   await page.waitForTimeout(2000);
   expect(await docs(page)).toEqual(voor);
   await page.getByRole("button", { name: "← Portaal" }).click();
-  await page.waitForURL(`${basis}/index.html`);
+  await page.waitForURL(`${basis}/index.html#start`);
   expect(fouten).toEqual([]);
 });
 
@@ -198,7 +198,9 @@ test("na een nieuwe registratie wordt de samenvatting bijgewerkt", async ({ page
   await page.getByRole("button", { name: "Aanmaken" }).click();
   await expect(page.getByRole("region", { name: "Registratie IS-0003" })).toBeVisible();
   await wachtOpSamenvatting(page, "s.registraties.some((r) => r.nummer === 'IS-0003' && r.titel === 'Nieuw issue uit de browsertest')");
-  const staat = JSON.parse((await docs(page))[STAAT].tekst);
+  const alle = await docs(page);
+  const wijzer = alle[`projecten/${PID}/appstaat/logboek`] as { rev: string };
+  const staat = JSON.parse((alle[`projecten/${PID}/appstaat/logboek-${wijzer.rev}-0`] as { tekst: string }).tekst);
   expect(staat.registraties.length).toBe(4);
   expect(fouten).toEqual([]);
 });
@@ -220,7 +222,7 @@ test("start mislukt (structuur niet over te nemen): duidelijke melding, niets in
   await page.waitForTimeout(1500);
   expect(await docs(page)).toEqual(kapot);
   await page.getByRole("button", { name: "← Portaal" }).click();
-  await page.waitForURL(`${basis}/index.html`);
+  await page.waitForURL(`${basis}/index.html#start`);
 });
 
 test("zonder context: de demo zoals altijd, geen portaal", async ({ page }) => {
@@ -232,5 +234,67 @@ test("zonder context: de demo zoals altijd, geen portaal", async ({ page }) => {
   await expect(page.locator(".filterbalk")).toHaveCount(0);
   await expect(page.locator("#hoofdmenu").getByRole("link", { name: "Structuur import" })).toBeVisible();
   expect(await page.evaluate(() => (window as unknown as { __adapterGebruikt: boolean }).__adapterGebruikt)).toBe(false);
+  expect(fouten).toEqual([]);
+});
+
+// ---------- Eindreview ----------
+
+test("item 2: nieuwere portaalgegevens dan deze browser → alleen-lezen, niets geschreven; overnemen haalt ze binnen", async ({ page }) => {
+  const fouten = await open(page, { docs: metBron() });
+  await expect(page.getByRole("heading", { name: "Mijn werk" })).toBeVisible({ timeout: 60_000 });
+  await wachtOpSamenvatting(page, "s.registraties.length === 3");
+  await expect(page.locator("[data-portaal-alleen-lezen]")).toHaveCount(0);
+
+  // Het portaal is intussen teruggezet/bijgewerkt: andere samenvatting bij de volgende start (zelfde browserdatabase).
+  const nieuwer = {
+    app: "logboek",
+    bijgewerkt: "2026-12-08T09:00:00.000Z",
+    registraties: [
+      { nummer: "IS-0001", type: "issue", titel: "Sparing pompkelder (uit het portaal)", status: "opgelost", datum: "2026-11-03", objectIds: [GVPK.id] },
+      { nummer: "IS-0009", type: "issue", titel: "Alleen in het portaal", status: "open", datum: "2026-12-02", objectIds: [GD.id] },
+    ],
+  };
+  const portaalDocs = { [SPAD]: structuur(), [SAM]: nieuwer };
+  await page.addInitScript(injecteer, { docs: portaalDocs, context: { projectId: PID, objectId: null } });
+  await page.reload();
+  const melding = page.locator("[data-portaal-alleen-lezen]");
+  await expect(melding).toBeVisible({ timeout: 60_000 });
+  await expect(melding).toContainText("Alleen lezen");
+  await page.waitForTimeout(2000);
+  expect(await docs(page)).toEqual(portaalDocs);
+
+  await melding.getByRole("button", { name: "Gegevens uit het portaal overnemen" }).click();
+  await expect(melding).toHaveCount(0);
+  await menu(page, "Issues");
+  await expect(page.getByRole("link", { name: "IS-0009" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "IS-0002" })).toHaveCount(0);
+  expect(fouten).toEqual([]);
+});
+
+test("item 10: \"← Portaal\" met objectfilter gaat terug naar het objectscherm", async ({ page }) => {
+  const fouten = await open(page, { objectId: GV.id });
+  await expect(page.locator(".filterbalk")).toBeVisible({ timeout: 60_000 });
+  await page.getByRole("button", { name: "← Portaal" }).click();
+  await page.waitForURL(`${basis}/index.html#object-${GV.id}`);
+  expect(fouten).toEqual([]);
+});
+
+test("item 3: context alleen in de hash → portaalmodus", async ({ page }) => {
+  const fouten = await open(page, { context: false, hash: `#p-${PID}` });
+  await expect(page.getByRole("button", { name: "← Portaal" })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText("Demo", { exact: true })).toHaveCount(0);
+  expect(fouten).toEqual([]);
+});
+
+test("item 3: context maar portaal niet bereikbaar → melding in plaats van de demo", async ({ page }) => {
+  const fouten = await open(page, { docs: {} });
+  const melding = page.locator("[role=alertdialog]", { hasText: "Projectportaal niet bereikbaar" });
+  await expect(melding).toBeVisible({ timeout: 60_000 });
+  await page.waitForTimeout(1500);
+  await expect(page.getByText("Demo", { exact: true })).toHaveCount(0);
+  expect(await docs(page)).toEqual({});
+  await expect(melding.getByRole("button", { name: "Opnieuw proberen" })).toBeVisible();
+  await melding.getByRole("button", { name: "← Portaal" }).click();
+  await page.waitForURL(`${basis}/index.html#start`);
   expect(fouten).toEqual([]);
 });

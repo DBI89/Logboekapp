@@ -2,9 +2,9 @@
 // gebruikt en werkt de demo zoals altijd.
 import type { Db } from "@/db/client";
 import type { Portaal } from "@/portaal/portaalClient";
-import { logboekObjectIdsVoorFilter, startPortaalProject } from "@/domain/portaalSync";
+import { leesSyncMerk, logboekObjectIdsVoorFilter, startPortaalProject, syncMerk, vervangRegistratiesUitPortaal, zetSyncMerk } from "@/domain/portaalSync";
 import { maakSamenvatting, type LogboekSamenvatting } from "@/domain/portaalSamenvatting";
-import { zetPortaalFilter, zetPortaalModus } from "@/lib/portaalFilter";
+import { isAlleenLezen, zetAlleenLezen, zetPortaalFilter, zetPortaalModus } from "@/lib/portaalFilter";
 
 /** Het pad van deze pagina in het portaalartifact is apps/logboek/index.html. */
 export const PORTAAL_OPTIES = { app: "logboek", basis: "../../index.html" } as const;
@@ -58,7 +58,12 @@ export async function leesBron(portaal: Portaal): Promise<LogboekSamenvatting | 
  * dan wordt niets geschreven: nooit lege gegevens over een goede samenvatting heen. Ongewijzigde registraties
  * worden niet opnieuw geschreven.
  */
-export function maakBewaarder(portaal: Portaal, db: Db, projectId: string, { wacht = 1000 }: { wacht?: number } = {}): Bewaarder {
+export function maakBewaarder(
+  portaal: Portaal,
+  db: Db,
+  projectId: string,
+  { wacht = 1000, naGeschreven }: { wacht?: number; naGeschreven?: (sam: LogboekSamenvatting) => Promise<void> } = {},
+): Bewaarder {
   let laatste: string | null = null;
   let status = "";
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -70,6 +75,8 @@ export function maakBewaarder(portaal: Portaal, db: Db, projectId: string, { wac
   };
 
   async function bewaar(start = false): Promise<boolean> {
+    // Alleen lezen (Ruling 23): het portaal heeft andere gegevens; niets schrijven.
+    if (isAlleenLezen()) return true;
     let sam: LogboekSamenvatting;
     try {
       sam = await maakSamenvatting(db, projectId, portaal.structuur);
@@ -94,6 +101,11 @@ export function maakBewaarder(portaal: Portaal, db: Db, projectId: string, { wac
       return false;
     }
     laatste = sleutel;
+    try {
+      await naGeschreven?.(sam);
+    } catch (e) {
+      console.error(e);
+    }
     zet("Opgeslagen in het portaal");
     return true;
   }
@@ -120,17 +132,40 @@ export function maakBewaarder(portaal: Portaal, db: Db, projectId: string, { wac
   };
 }
 
-export type PortaalStart = { projectId: string; projectNaam: string; filterNaam: string | null; bewaarder: Bewaarder };
+export type PortaalStart = {
+  projectId: string;
+  projectNaam: string;
+  filterNaam: string | null;
+  bewaarder: Bewaarder;
+  /** Gestart in alleen-lezen omdat het portaal andere (nieuwere) gegevens heeft dan deze browser (Ruling 23). */
+  alleenLezen: boolean;
+  /** "Gegevens uit het portaal overnemen": registraties vervangen door die uit het portaal, merk bijwerken, alleen-lezen eraf. */
+  neemOver(): Promise<void>;
+};
 
 /**
  * Start in portaalmodus: bron lezen, dan in één transactie project, objecten en registraties (startPortaalProject),
  * het filter op het gekozen object, en één keer bewaren (Ruling 14). Gooit bij een mislukte start; dan is er
  * niets naar het portaal geschreven.
+ *
+ * Ruling 23: de browserdatabase is de bron, maar alleen als ze bij het portaal hoort. Het syncmerk (hash van de
+ * laatste samenvatting die naar het portaal geschreven of eruit overgenomen is) beslist:
+ * - geen of een lege samenvatting in het portaal: zoals altijd (bij 0 registraties schrijft de start niets);
+ * - de lokale database was leeg (dus net gevuld uit het portaal) of het merk is gelijk aan het portaal: gewoon;
+ * - anders (merk ontbreekt of wijkt af): niets schrijven, alleen-lezen met de keuze de portaalgegevens over te nemen.
  */
 export async function startInPortaal(portaal: Portaal, db: Db, opties: { wacht?: number } = {}): Promise<PortaalStart> {
   const s = portaal.structuur;
   const bron = await leesBron(portaal);
-  const { projectId } = await startPortaalProject(db, s, portaal.otlCsv(), bron);
+  const { projectId, lokaalVoor } = await startPortaalProject(db, s, portaal.otlCsv(), bron);
+
+  const portaalMerk = bron && bron.registraties.length ? await syncMerk(bron) : null;
+  let alleenLezen = false;
+  if (portaalMerk) {
+    if (lokaalVoor === 0) await zetSyncMerk(db, projectId, portaalMerk); // net overgenomen uit het portaal
+    else if ((await leesSyncMerk(db, projectId)) !== portaalMerk) alleenLezen = true;
+  }
+  zetAlleenLezen(alleenLezen);
 
   let filterNaam: string | null = null;
   if (portaal.objectId != null) {
@@ -141,7 +176,24 @@ export async function startInPortaal(portaal: Portaal, db: Db, opties: { wacht?:
   }
 
   zetPortaalModus(true);
-  const bewaarder = maakBewaarder(portaal, db, projectId, opties);
+  const bewaarder = maakBewaarder(portaal, db, projectId, {
+    ...opties,
+    naGeschreven: async (sam) => zetSyncMerk(db, projectId, await syncMerk(sam)),
+  });
   await bewaarder.naStart();
-  return { projectId, projectNaam: String(s.project?.naam ?? ""), filterNaam, bewaarder };
+  const start: PortaalStart = {
+    projectId,
+    projectNaam: String(s.project?.naam ?? ""),
+    filterNaam,
+    bewaarder,
+    alleenLezen,
+    async neemOver() {
+      const actueel = await leesBron(portaal);
+      await vervangRegistratiesUitPortaal(db, s, actueel);
+      await zetSyncMerk(db, projectId, await syncMerk(actueel));
+      start.alleenLezen = false;
+      zetAlleenLezen(false);
+    },
+  };
+  return start;
 }

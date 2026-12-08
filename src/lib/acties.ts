@@ -1,10 +1,14 @@
 import { ZodError } from "zod";
 import { Fout } from "@/domain/types";
+import { isAlleenLezen } from "./portaalFilter";
 
 export type ActieResultaat<T> = { ok: true; data: T } | { ok: false; fout: string };
 
 /** Voert een domeinactie uit en zet fouten om naar een Nederlandse melding voor de gebruiker. */
 export async function actie<T>(fn: () => Promise<T>): Promise<ActieResultaat<T>> {
+  // In het portaal met nieuwere portaalgegevens (Ruling 23): wijzigen kan pas na "Gegevens uit het portaal overnemen".
+  if (isAlleenLezen())
+    return { ok: false, fout: "Alleen lezen: het Projectportaal heeft nieuwere logboekgegevens. Neem eerst de gegevens uit het portaal over." };
   try {
     return { ok: true, data: await fn() };
   } catch (e) {

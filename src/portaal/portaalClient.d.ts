@@ -47,4 +47,9 @@ export type Portaal = {
 
 export function verbindPortaal(opties?: { app?: string; basis?: string }): Promise<Portaal | null>;
 export function zetContext(ctx: { projectId: string; objectId?: string | null }): void;
+export function contextHash(ctx: { projectId: string; objectId?: string | null }): string;
+/** Context in sessionStorage of hash: vanuit het portaal geopend (ook als verbindPortaal null geeft). */
+export function heeftPortaalContext(): boolean;
+/** Melding over de pagina: "Projectportaal niet bereikbaar" met "← Portaal" en "Opnieuw proberen". */
+export function toonPortaalOnbereikbaar(opties?: { basis?: string; opnieuw?: () => void }): HTMLElement;
 export function naarScope(s: Projectstructuur): unknown;
