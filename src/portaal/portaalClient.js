@@ -1,4 +1,4 @@
-// Gegenereerd uit DBI89/Projectportaal 8ed3245 — niet met de hand wijzigen.
+// Gegenereerd uit DBI89/Projectportaal 7f9e4ae — niet met de hand wijzigen.
 // ../projectportaal/src/kern/model.js
 var FORMAAT = "projectstructuur";
 var SCHEMA_VERSIE = 1;
@@ -324,6 +324,14 @@ async function verbindPortaal({ app, basis = "../index.html" } = {}) {
     laadAppStaat: () => laag.laadAppStaat(projectId, app),
     bewaarAppStaat: (tekst) => laag.bewaarAppStaat(projectId, app, tekst),
     bewaarSamenvatting: (sam) => laag.bewaarSamenvatting(projectId, app, sam),
+    // De eigen samenvatting van deze app, of null (ontbreekt of niet te lezen).
+    laadSamenvatting: async () => {
+      try {
+        return await laag.laadSamenvatting(projectId, app) ?? null;
+      } catch {
+        return null;
+      }
+    },
     objectIdsBinnenFilter: () => objectId == null ? null : metOnderliggende(structuur, objectId),
     wbsCodesBinnenFilter: () => {
       if (objectId == null) return null;

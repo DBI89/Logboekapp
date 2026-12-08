@@ -4,7 +4,7 @@ import type { Db } from "@/db/client";
 import type { Portaal } from "@/portaal/portaalClient";
 import { logboekObjectIdsVoorFilter, startPortaalProject } from "@/domain/portaalSync";
 import { maakSamenvatting, type LogboekSamenvatting } from "@/domain/portaalSamenvatting";
-import { zetPortaalFilter } from "@/lib/portaalFilter";
+import { zetPortaalFilter, zetPortaalModus } from "@/lib/portaalFilter";
 
 /** Het pad van deze pagina in het portaalartifact is apps/logboek/index.html. */
 export const PORTAAL_OPTIES = { app: "logboek", basis: "../../index.html" } as const;
@@ -12,8 +12,13 @@ export const PORTAAL_OPTIES = { app: "logboek", basis: "../../index.html" } as c
 export type Bewaarder = {
   /** Bewaren na een wijziging, met 1 s debounce. */
   plan(): void;
-  /** Direct bewaren (na de start en vóór terug naar het portaal). Geeft true als de samenvatting is bijgewerkt. */
+  /** Direct bewaren (vóór terug naar het portaal). Geeft true als de samenvatting is bijgewerkt of niet hoefde. */
   nu(): Promise<boolean>;
+  /**
+   * Eén keer bewaren na de start (Ruling 14), behalve als het project 0 registraties heeft: dan wordt er niets
+   * geschreven (nooit leeg over een samenvatting heen) en schrijft pas een echte registratiewijziging.
+   */
+  naStart(): Promise<boolean>;
   status(): string;
   abonneer(l: () => void): () => void;
 };
@@ -26,14 +31,13 @@ function alsSamenvatting(x: unknown): LogboekSamenvatting | null {
 }
 
 /**
- * De logboek-samenvatting uit het portaal, de bron voor het eenmalig vullen van een lege database. De client biedt
- * (nog) geen laadSamenvatting; dan geldt de appstaat van het logboek, die precies de samenvatting als JSON bevat.
+ * De logboek-samenvatting uit het portaal, de bron voor het eenmalig vullen van een lege database: eerst
+ * portaal.laadSamenvatting(), dan (terugval, oudere gegevens) de appstaat, die dezelfde samenvatting als JSON bevat.
  * Een appstaat die niet te lezen is geeft een fout: dan start het logboek niet en wordt er niets overschreven.
  */
 export async function leesBron(portaal: Portaal): Promise<LogboekSamenvatting | null> {
-  const laad = (portaal as Portaal & { laadSamenvatting?: () => Promise<unknown> }).laadSamenvatting;
-  if (typeof laad === "function") {
-    const s = alsSamenvatting(await laad());
+  if (typeof portaal.laadSamenvatting === "function") {
+    const s = alsSamenvatting(await portaal.laadSamenvatting());
     if (s) return s;
   }
   const tekst = await portaal.laadAppStaat();
@@ -65,7 +69,7 @@ export function maakBewaarder(portaal: Portaal, db: Db, projectId: string, { wac
     luisteraars.forEach((l) => l());
   };
 
-  async function bewaar(): Promise<boolean> {
+  async function bewaar(start = false): Promise<boolean> {
     let sam: LogboekSamenvatting;
     try {
       sam = await maakSamenvatting(db, projectId, portaal.structuur);
@@ -76,6 +80,11 @@ export function maakBewaarder(portaal: Portaal, db: Db, projectId: string, { wac
     }
     const sleutel = JSON.stringify(sam.registraties);
     if (sleutel === laatste) return true;
+    // Nooit een lege samenvatting zonder dat er eerst registraties waren (start, of start mislukt bij het maken).
+    if (sam.registraties.length === 0 && (start || laatste === null)) {
+      laatste = sleutel;
+      return true;
+    }
     try {
       await portaal.bewaarSamenvatting(sam);
       await portaal.bewaarAppStaat(JSON.stringify(sam));
@@ -88,7 +97,7 @@ export function maakBewaarder(portaal: Portaal, db: Db, projectId: string, { wac
     zet("Opgeslagen in het portaal");
     return true;
   }
-  const inRij = () => (rij = rij.then(bewaar, bewaar));
+  const inRij = (start = false) => (rij = rij.then(() => bewaar(start), () => bewaar(start)));
 
   return {
     plan() {
@@ -98,6 +107,10 @@ export function maakBewaarder(portaal: Portaal, db: Db, projectId: string, { wac
     nu() {
       clearTimeout(timer);
       return inRij();
+    },
+    naStart() {
+      clearTimeout(timer);
+      return inRij(true);
     },
     status: () => status,
     abonneer(l) {
@@ -127,7 +140,8 @@ export async function startInPortaal(portaal: Portaal, db: Db, opties: { wacht?:
     zetPortaalFilter({ projectId, naam: filterNaam, objectIds });
   }
 
+  zetPortaalModus(true);
   const bewaarder = maakBewaarder(portaal, db, projectId, opties);
-  await bewaarder.nu();
+  await bewaarder.naStart();
   return { projectId, projectNaam: String(s.project?.naam ?? ""), filterNaam, bewaarder };
 }

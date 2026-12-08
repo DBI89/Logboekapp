@@ -18,6 +18,8 @@ export function ImportScherm(p: {
   herkoppelen: Herkoppel[];
   dieper: Dieper[];
   objecten: ObjectOptie[];
+  /** In het Projectportaal komt de objectstructuur uit het portaal (bij elke start gesynchroniseerd): geen handmatige import. */
+  uitPortaal?: boolean;
 }) {
   const { bezig, fout, voerUit } = useActie();
   const [fase, setFase] = useState(p.actieveFaseId);
@@ -32,7 +34,9 @@ export function ImportScherm(p: {
 
   return (
     <div className="space-y-5">
-      {p.ol ? (
+      {p.uitPortaal ? (
+        <p className="kaart p-5 text-sm text-grijs">De objectstructuur komt uit het Projectportaal en wordt bij elke start bijgewerkt; handmatig importeren kan hier niet.</p>
+      ) : p.ol ? (
         <section className="kaart grid gap-3 p-5">
           <h2 className="font-semibold">Objectstructuur (OTL)</h2>
           <div className="grid gap-3 sm:grid-cols-[10rem_1fr]">

@@ -38,3 +38,8 @@ export function beperkBoom<T extends { id: string; kinderen: T[] }>(boom: T[], i
   if (!ids) return boom;
   return boom.flatMap((k) => (ids.has(k.id) ? [{ ...k, kinderen: beperkBoom(k.kinderen, ids) }] : beperkBoom(k.kinderen, ids)));
 }
+
+let modus = false;
+/** Draait de app in het portaal? Alleen browser/portaal.ts zet dit; in Next en los geopend altijd false. */
+export const zetPortaalModus = (aan: boolean) => void (modus = aan);
+export const isPortaalModus = () => modus;

@@ -36,6 +36,8 @@ export type Portaal = {
   laadAppStaat(): Promise<string | null>;
   bewaarAppStaat(tekst: string): Promise<void>;
   bewaarSamenvatting(samenvatting: unknown): Promise<void>;
+  /** De eigen samenvatting van deze app in het portaal, of null (ontbreekt of niet te lezen). */
+  laadSamenvatting(): Promise<unknown>;
   objectIdsBinnenFilter(): Set<string> | null;
   wbsCodesBinnenFilter(): Set<string> | null;
   terugNaarPortaal(): void;

@@ -116,15 +116,13 @@ const wachtOpSamenvatting = (page: Page, test: string) =>
   );
 const menu = (page: Page, naam: string) => page.locator("#hoofdmenu").getByRole("link", { name: naam, exact: true }).click();
 
-test("met context, lege database: objecten uit de structuur, samenvatting na de start, ← Portaal", async ({ page }) => {
+test("met context, lege database: objecten uit de structuur, ← Portaal, geen handmatige structuurimport", async ({ page }) => {
   const fouten = await open(page);
   await expect(page.getByRole("heading", { name: "Mijn werk" })).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole("button", { name: "← Portaal" })).toBeVisible();
   await expect(page.getByText("Demo", { exact: true })).toHaveCount(0);
-  // Ruling 14: zonder enige wijziging staan samenvatting (en appstaat) na de start in het portaal.
-  await wachtOpSamenvatting(page, "s.app === 'logboek' && s.registraties.length === 0");
-  const d = await docs(page);
-  expect(JSON.parse(d[STAAT].tekst)).toMatchObject({ app: "logboek", registraties: [] });
+  // Ruling 17: de structuur komt uit het portaal; geen handmatige import.
+  await expect(page.locator("#hoofdmenu").getByRole("link", { name: "Structuur import" })).toHaveCount(0);
 
   await menu(page, "Objecten");
   await expect(page.getByRole("heading", { name: "Objecten" })).toBeVisible();
@@ -133,6 +131,31 @@ test("met context, lege database: objecten uit de structuur, samenvatting na de 
 
   await page.getByRole("button", { name: "← Portaal" }).click();
   await page.waitForURL(`${basis}/index.html`);
+  expect(fouten).toEqual([]);
+});
+
+test("geen samenvatting in het portaal en een lege database: de start schrijft niets", async ({ page }) => {
+  const voor = { [SPAD]: structuur() };
+  const fouten = await open(page, { docs: voor });
+  await expect(page.getByRole("heading", { name: "Mijn werk" })).toBeVisible({ timeout: 60_000 });
+  await menu(page, "Objecten");
+  await expect(page.getByText("Gemaal Doespolder", { exact: true })).toBeVisible();
+  await page.waitForTimeout(2000);
+  expect(await docs(page)).toEqual(voor);
+  await page.getByRole("button", { name: "← Portaal" }).click();
+  await page.waitForURL(`${basis}/index.html`);
+  expect(fouten).toEqual([]);
+});
+
+test("geseede samenvatting, geen appstaat: registraties overgenomen, samenvatting na de start gelijk", async ({ page }) => {
+  const fouten = await open(page, { docs: { [SPAD]: structuur(), [SAM]: BRON } });
+  await expect(page.getByRole("heading", { name: "Mijn werk" })).toBeVisible({ timeout: 60_000 });
+  await menu(page, "Issues");
+  await expect(page.getByRole("link", { name: "IS-0001" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "IS-0002" })).toBeVisible();
+  await page.waitForTimeout(1500);
+  const sam = (await docs(page))[SAM];
+  expect(sam.registraties).toEqual(BRON.registraties);
   expect(fouten).toEqual([]);
 });
 
@@ -207,6 +230,7 @@ test("zonder context: de demo zoals altijd, geen portaal", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Beginstand herstellen" })).toBeVisible();
   await expect(page.getByRole("button", { name: "← Portaal" })).toHaveCount(0);
   await expect(page.locator(".filterbalk")).toHaveCount(0);
+  await expect(page.locator("#hoofdmenu").getByRole("link", { name: "Structuur import" })).toBeVisible();
   expect(await page.evaluate(() => (window as unknown as { __adapterGebruikt: boolean }).__adapterGebruikt)).toBe(false);
   expect(fouten).toEqual([]);
 });
