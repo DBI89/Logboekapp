@@ -6,7 +6,8 @@ import { registraties } from "@/db/schema";
 import type { Portaal } from "@/portaal/portaalClient";
 import { isAlleenLezen, isPortaalModus, zetAlleenLezen, zetPortaalFilter, zetPortaalModus } from "@/lib/portaalFilter";
 import { actie } from "@/lib/acties";
-import { hydrateerRegistraties, zorgVoorPortaalProject } from "@/domain/portaalSync";
+import { hydrateerRegistraties, leesSyncMerk, syncMerk, zorgVoorPortaalProject } from "@/domain/portaalSync";
+import { maakSamenvatting } from "@/domain/portaalSamenvatting";
 import { leesBron, startInPortaal } from "../../browser/portaal";
 import { maakStructuur, portaalVoor } from "./portaalHulp";
 
@@ -159,5 +160,32 @@ describe("syncmerk: oude browsergegevens en nieuwere portaalgegevens", () => {
     expect(opgeslagen.registraties.find((r) => r.nummer === "IS-0001")?.titel).toBe("Lokaal gewijzigd");
     const tweede = await portaalVoor(s, null, { [samPad()]: opgeslagen });
     expect((await startInPortaal(tweede.portaal, db)).alleenLezen).toBe(false);
+  });
+
+  it("deelschrijven: portaalsamenvatting is de eigen lokale data maar het merk is oud: gewoon starten en merk opslaan", async () => {
+    const eerste = await portaalVoor(s, null, { [samPad()]: bron() });
+    const s1 = await startInPortaal(eerste.portaal, db);
+    // Lokale wijziging; samenvatting is naar het portaal geschreven, maar het merk is niet bijgewerkt.
+    await db.update(registraties).set({ titel: "Lokaal gewijzigd" }).where(eq(registraties.nummer, "IS-0001"));
+    const sam = await maakSamenvatting(db, s1.projectId, s);
+    const oudMerk = await leesSyncMerk(db, s1.projectId);
+    expect(oudMerk).not.toBe(await syncMerk(sam));
+    const tweede = await portaalVoor(s, null, { [samPad()]: sam });
+    const start = await startInPortaal(tweede.portaal, db);
+    expect(start.alleenLezen).toBe(false);
+    expect(isAlleenLezen()).toBe(false);
+    expect(await leesSyncMerk(db, start.projectId)).toBe(await syncMerk(sam));
+    const [is1] = await db.select().from(registraties).where(eq(registraties.nummer, "IS-0001"));
+    expect(is1.titel).toBe("Lokaal gewijzigd");
+  });
+
+  it("lokale registraties zonder merk maar gelijk aan het portaal: gewoon starten en merk opslaan", async () => {
+    const { projectId, actor } = await zorgVoorPortaalProject(db, s);
+    await hydrateerRegistraties(db, actor, projectId, bron() as Parameters<typeof hydrateerRegistraties>[3], s);
+    const sam = await maakSamenvatting(db, projectId, s);
+    const { portaal } = await portaalVoor(s, null, { [samPad()]: sam });
+    const start = await startInPortaal(portaal, db);
+    expect(start.alleenLezen).toBe(false);
+    expect(await leesSyncMerk(db, projectId)).toBe(await syncMerk(sam));
   });
 });

@@ -152,7 +152,8 @@ export type PortaalStart = {
  * laatste samenvatting die naar het portaal geschreven of eruit overgenomen is) beslist:
  * - geen of een lege samenvatting in het portaal: zoals altijd (bij 0 registraties schrijft de start niets);
  * - de lokale database was leeg (dus net gevuld uit het portaal) of het merk is gelijk aan het portaal: gewoon;
- * - anders (merk ontbreekt of wijkt af): niets schrijven, alleen-lezen met de keuze de portaalgegevens over te nemen.
+ * - merk ontbreekt of wijkt af, maar de lokale data geeft dezelfde samenvatting als het portaal: merk opslaan, gewoon;
+ * - anders: niets schrijven, alleen-lezen met de keuze de portaalgegevens over te nemen.
  */
 export async function startInPortaal(portaal: Portaal, db: Db, opties: { wacht?: number } = {}): Promise<PortaalStart> {
   const s = portaal.structuur;
@@ -163,7 +164,12 @@ export async function startInPortaal(portaal: Portaal, db: Db, opties: { wacht?:
   let alleenLezen = false;
   if (portaalMerk) {
     if (lokaalVoor === 0) await zetSyncMerk(db, projectId, portaalMerk); // net overgenomen uit het portaal
-    else if ((await leesSyncMerk(db, projectId)) !== portaalMerk) alleenLezen = true;
+    else if ((await leesSyncMerk(db, projectId)) !== portaalMerk) {
+      // Merk ontbreekt of is oud. Is het portaal precies de eigen lokale data (deelschrijven, tab gesloten,
+      // oudere versie zonder merk), dan is er niets te beschermen: merk opslaan en gewoon starten.
+      if ((await syncMerk(await maakSamenvatting(db, projectId, s))) === portaalMerk) await zetSyncMerk(db, projectId, portaalMerk);
+      else alleenLezen = true;
+    }
   }
   zetAlleenLezen(alleenLezen);
 
