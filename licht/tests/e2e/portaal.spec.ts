@@ -44,9 +44,9 @@ const STRUCTUUR = { [SPAD]: structuur };
 const metStaat = (tekst: string) => ({ ...STRUCTUUR, [SAM]: BRON, [WIJZER]: { rev: "r1", totaal: 1, bijgewerkt: "x" }, [`${WIJZER}-r1-0`]: { deel: 0, totaal: 1, rev: "r1", tekst } });
 
 // Vóór de scripts van de app: context, geheugenadapter (inhoud zichtbaar als window.__docs), "ik" en een oude browserkopie.
-function injecteer({ docs, context }: { docs: Record<string, unknown>; context: { projectId: string; objectId: string | null } | null }) {
+function injecteer({ docs, context, ik }: { docs: Record<string, unknown>; context: { projectId: string; objectId: string | null } | null; ik: string }) {
   if (context) sessionStorage.setItem("portaal:context", JSON.stringify(context));
-  localStorage.setItem("ontwerp-logboek:ik:000996", JSON.stringify("t2"));
+  localStorage.setItem("ontwerp-logboek:ik:000996", JSON.stringify(ik));
   localStorage.setItem("ontwerp-logboek:backup", JSON.stringify({ tekst: JSON.stringify({ soort: "ontwerp-logboek", meta: { naam: "Oude kopie", nummer: "1" } }), bestandsnaam: "oud.logboek.json", op: "2026-01-01T00:00:00Z" }));
   const map = new Map(Object.entries(docs).map(([k, v]) => [k, JSON.stringify(v)]));
   const w = window as unknown as Record<string, unknown>;
@@ -86,10 +86,10 @@ test.beforeAll(async () => {
 });
 test.afterAll(() => server?.close());
 
-async function open(page: Page, { docs = STRUCTUUR as Record<string, unknown>, objectId = null as string | null, context = true, hash = "" } = {}) {
+async function open(page: Page, { docs = STRUCTUUR as Record<string, unknown>, objectId = null as string | null, context = true, hash = "", ik = "t2" } = {}) {
   const fouten: string[] = [];
   page.on("pageerror", (e) => fouten.push(e.message));
-  await page.addInitScript(injecteer, { docs, context: context ? { projectId: PID, objectId } : null });
+  await page.addInitScript(injecteer, { docs, context: context ? { projectId: PID, objectId } : null, ik });
   await page.goto(`${basis}/apps/logboek.html${hash}`);
   return fouten;
 }
@@ -267,3 +267,69 @@ test("zonder context: de lichte versie zoals altijd, het portaal wordt niet gebr
   expect(await page.evaluate(() => (window as unknown as { __adapterGebruikt: boolean }).__adapterGebruikt)).toBe(false);
   expect(fouten).toEqual([]);
 });
+
+// ---------- Team en bevoegdheden uit Projectorganisatie (structuur schema 2) ----------
+
+const TEAM2 = {
+  [SPAD]: {
+    ...structuur,
+    schemaVersion: 2,
+    team: [
+      { id: "t1", naam: "Anna de Vries", organisatie: "Waterschap", rol: "Opdrachtgever", bevoegdheid: "", actief: true },
+      { id: "t2", naam: "Mark Jansen", organisatie: "Nobleo", rol: "Ontwerpleider", bevoegdheid: "ontwerpleider", actief: true },
+      { id: "t3", naam: "Eva Smit", organisatie: "Nobleo", rol: "Projectmanager", bevoegdheid: "ontwerpmanager", actief: true },
+      { id: "t4", naam: "Lisa Bos", organisatie: "Nobleo", rol: "Constructeur", bevoegdheid: "ontwerpcoordinator", actief: true },
+      { id: "t5", naam: "Kees Mol", organisatie: "Nobleo", rol: "Tekenaar", bevoegdheid: "teamlid", actief: false },
+      { id: "t6", naam: "Piet Pompen", organisatie: "Nobleo", rol: "Werktuigbouwer", bevoegdheid: "teamlid", actief: true },
+    ],
+  },
+};
+
+test("team uit Projectorganisatie: 'Ik ben' toont actieve leden met bevoegdheid; team wordt in het portaal beheerd", async ({ page }) => {
+  const fouten = await open(page, { docs: TEAM2, ik: "t3" });
+  await expect(page.locator("#project-name")).toHaveText("Van Boekel - Gemalen");
+  await expect(page.locator("#ik option")).toHaveText(["Mark Jansen (Ontwerpleider)", "Eva Smit (Ontwerpmanager)", "Lisa Bos (Ontwerpcoördinator)", "Piet Pompen (Teamlid)"]);
+  await expect(page.locator("#ik")).toHaveValue("t3");
+  await expect(page.locator(".page-head .sub")).toContainText("jij bent Ontwerpmanager");
+
+  // Tabblad Project: geen rolkeuze en geen toevoegen, wel delegeren; de hint verwijst naar Projectorganisatie.
+  const team = page.locator(".card", { hasText: "Team en rollen" });
+  await expect(team).toContainText("beheerd in Projectorganisatie (Projectportaal)");
+  await expect(team.locator('select[data-change="rol"]')).toHaveCount(0);
+  await expect(team.locator('[data-form="teamlid"]')).toHaveCount(0);
+  await expect(team.getByRole("row", { name: /Eva Smit/ })).toContainText("Ontwerpmanager");
+  await expect(team.getByRole("row", { name: /Anna de Vries/ })).toContainText("Geen bevoegdheid");
+  await team.getByRole("row", { name: /Lisa Bos/ }).getByRole("checkbox").check();
+  await expect(page.locator("#toast")).toContainText("Delegatie gegeven");
+
+  // Een ontwerpmanager beoordeelt een melding: omzetten naar een issue.
+  await page.locator("#ik").selectOption("t6");
+  await tab(page, "Inbox").click();
+  await page.getByPlaceholder(/Snel melden/).fill("Hekwerk ontbreekt");
+  await page.getByRole("button", { name: "Melden", exact: true }).click();
+  await page.locator("#ik").selectOption("t3");
+  await tab(page, "Inbox").click();
+  await page.getByRole("row", { name: /Hekwerk ontbreekt/ }).click();
+  await page.locator("#paneel").getByRole("button", { name: "Omzetten…" }).click();
+  for (const vak of await dialoog(page).locator('input[name="t"]').all()) await vak.uncheck();
+  await dialoog(page).locator('input[name="t"][value="issue"]').check();
+  await dialoog(page).getByRole("button", { name: "Omzetten" }).click();
+  await expect(page.locator("#toast")).toContainText("Omgezet naar IS-0001");
+  await expect.poll(async () => ((await docs(page))[WIJZER] ? (await opgeslagenProject(page)).meldingen.map((x: { status: string }) => x.status) : null)).toEqual(["omgezet"]);
+  const p = await opgeslagenProject(page);
+  expect(p.team.find((t: { id: string }) => t.id === "portaal-ontwerpleider")).toBeUndefined();
+  expect(p.delegaties).toEqual(["t4"]);
+  expect(fouten).toEqual([]);
+});
+
+for (const [ik, wat] of [["t5", "inactief"], ["t1", "zonder bevoegdheid"], ["weg", "niet meer in het team"]]) {
+  test(`gekozen 'ik' is ${wat}: de app vraagt opnieuw wie je bent`, async ({ page }) => {
+    const fouten = await open(page, { docs: TEAM2, ik });
+    await expect(dialoog(page)).toContainText("Wie ben je?");
+    await expect(dialoog(page).locator('select[name="ik"] option')).toHaveText(["Mark Jansen (Ontwerpleider)", "Eva Smit (Ontwerpmanager)", "Lisa Bos (Ontwerpcoördinator)", "Piet Pompen (Teamlid)"]);
+    await dialoog(page).locator('select[name="ik"]').selectOption("t3");
+    await dialoog(page).getByRole("button", { name: "Verder" }).click();
+    await expect(page.locator(".page-head .sub")).toContainText("jij bent Ontwerpmanager");
+    expect(fouten).toEqual([]);
+  });
+}

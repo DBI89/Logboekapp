@@ -8,7 +8,8 @@ staat in één projectbestand `<nummer> <naam>.logboek.json`.
 
 1. Open `dist/ontwerp-logboek.html` in Edge of Chrome (dubbelklikken).
 2. Kies **Nieuw project**, **Project openen** of **Voorbeeldproject**.
-3. Kies rechtsboven als wie je werkt; zo test je de rollen (ontwerpleider, coördinator, teamlid).
+3. Kies rechtsboven als wie je werkt; zo test je de rollen (ontwerpmanager, ontwerpleider, coördinator, teamlid). Een ontwerpmanager heeft
+   de rechten van een ontwerpleider.
 4. **Opslaan** vraagt de eerste keer waar het projectbestand moet komen (projectschijf of gesynchroniseerde
    SharePoint-map). Daarna schrijft de app elke wijziging direct terug. Binnen de deelbare link wordt opslaan
    een download.
@@ -27,6 +28,9 @@ context. De app herkent dat zelf en werkt dan in portaalmodus:
   Zonder appstaat maakt de app een project uit de portaalstructuur (nummer, naam, team, fasen, objecten) en neemt
   hij de registraties eenmalig over uit de logboek-samenvatting van het portaal.
 - Bij elke start worden de objecten uit het portaal bijgewerkt; registraties blijven altijd staan.
+- Het team komt uit Projectorganisatie: bij elke start worden leden bijgewerkt op portaal-id (naam, rol uit de
+  bevoegdheid; zonder bevoegdheid uit de vrije rol). Wie niet meer of niet actief in het portaal staat, wordt inactief.
+  *Ik ben* toont alleen actieve leden met een bevoegdheid. Team en rollen zijn hier niet te wijzigen; delegeren wel.
 - Na elke wijziging (1 s later) en bij **← Portaal** bewaart de app de appstaat en de samenvatting in het portaal.
 - Is de app vanuit een object geopend, dan staat er een filterbalk *Gefilterd op …*; ✕ heft het filter op.
 - Nieuw, Openen, Opslaan als bestand, Voorbeeldproject en de import van de objectstructuur zijn er niet; exports wel.

@@ -1,6 +1,6 @@
 /** De vijf overzichten (issues, afwijkingen, wijzigingen, ontwerpkeuzes, raakvlakken) met het paneel onder de tabel. */
 import * as m from "./model";
-import { STATUS_LABEL, TYPE_LABEL, ROL_LABEL, BRON_LABEL } from "@/domain/labels";
+import { STATUS_LABEL, TYPE_LABEL, BRON_LABEL } from "@/domain/labels";
 import { VELDEN, type Veld } from "@/lib/veldconfig";
 import { SOORTEN } from "@/lib/soorten";
 import { S, h, datum, datumTijd, doe, toast, vraag, bevestig, kiezer, codes, herteken, filterVoorstel, type Kol } from "./kern";
@@ -494,4 +494,4 @@ export function koppelingWeg(id: string, index: number) {
   }, "Koppeling verwijderd");
 }
 
-export { ROL_LABEL };
+export const ROL_LABEL = m.ROL_LABEL;

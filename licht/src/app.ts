@@ -5,7 +5,7 @@ import { maakVoorbeeld } from "./voorbeeld";
 import { parseObjectCsv, parseDocumentCsv, type ImportRegel, type DocumentRegel } from "@/domain/csv";
 import { SO_CSV, DO_CSV } from "@/seed/data/csv";
 import { DOCUMENTEN_CSV } from "@/seed/data/documenten";
-import { STATUS_LABEL, TYPE_LABEL, TYPE_MEERVOUD, ROL_LABEL, BRON_LABEL } from "@/domain/labels";
+import { STATUS_LABEL, TYPE_LABEL, TYPE_MEERVOUD, BRON_LABEL } from "@/domain/labels";
 import {
   S, h, $, datum, datumTijd, doe, toast, vraag, bevestig, kiezer, codes, ongedaan, laadProject, schrijfBestand, bewaarBackup,
   zetTekenaar, herteken, toonDialoog, sluitDialoog, kiezerToevoegen, kiezerWeg, bestandsnaamVoor, foutTekst, ikSleutel, BACKUP,
@@ -67,7 +67,7 @@ function teken() {
     : "";
   const ik = $<HTMLSelectElement>("#ik")!;
   ik.closest("label")!.hidden = !p;
-  if (p) ik.innerHTML = `${S.ik ? "" : '<option value="">Kies…</option>'}${p.team.map((t) => `<option value="${h(t.id)}"${t.id === S.ik ? " selected" : ""}>${h(t.naam)} (${h(ROL_LABEL[t.rol])})</option>`).join("")}`;
+  if (p) ik.innerHTML = `${S.ik ? "" : '<option value="">Kies…</option>'}${ikOpties(p, S.ik)}`;
   for (const [act, uit] of [["undo", !S.undo.length || S.alleenLezen], ["redo", !S.redo.length || S.alleenLezen], ["opslaan", !p], ["importeren", !p || S.alleenLezen]] as const)
     ($(`.top [data-act="${act}"]`) as HTMLButtonElement).disabled = uit;
   // In het portaal: geen eigen bestanden (projectbestand, nieuw, openen), wel terug naar het portaal.
@@ -115,6 +115,8 @@ function leegScherm() {
 function projectScherm() {
   const p = S.p!;
   const ol = m.isOntwerpleider(p, S.ik);
+  // In het portaal komen team en bevoegdheden uit Projectorganisatie: hier alleen delegeren.
+  const beheer = ol && !S.portaalModus;
   const w = m.mijnWerk(p, S.ik);
   const sig = m.signalen(p);
   const regLink = (r: m.Registratie) => `<button class="link" data-act="ga-naar" data-id="${h(r.id)}"><span class="mono">${h(r.nummer)}</span> ${h(r.titel)}</button>`;
@@ -141,7 +143,7 @@ function projectScherm() {
     })
     .join("");
   const volgende = p.fasen[p.fasen.indexOf(p.actieveFase) + 1];
-  return `<div class="page-head"><div><h1>${h(p.meta.naam)}</h1><div class="sub">${h([p.meta.nummer, p.meta.opdrachtgever].filter(Boolean).join(" · "))} · actieve fase <b>${h(p.actieveFase)}</b> · jij bent ${h(ROL_LABEL[m.rolVan(p, S.ik)!])}</div></div></div>
+  return `<div class="page-head"><div><h1>${h(p.meta.naam)}</h1><div class="sub">${h([p.meta.nummer, p.meta.opdrachtgever].filter(Boolean).join(" · "))} · actieve fase <b>${h(p.actieveFase)}</b> · jij bent ${h(m.ROL_LABEL[m.rolVan(p, S.ik)!])}</div></div></div>
   <div class="pj-cols">
     <div class="stack">
       ${sig.length ? `<div class="card pad"><div class="label">Signalen</div><ul class="signalen">${sig.map((s) => `<li><button class="link" data-act="tab" data-tab="${h(s.tab)}">${h(s.tekst)}</button></li>`).join("")}</ul></div>` : ""}
@@ -165,11 +167,12 @@ function projectScherm() {
         <p class="hint">Registraties blijven in hun fase. Bij de start van een nieuwe fase beslis je per open issue: meenemen of laten vervallen.</p></div>
       <div class="card pad"><div class="label">Team en rollen</div>
         <table class="list compact"><thead><tr><th>Naam</th><th>Rol</th><th>Delegatie</th></tr></thead><tbody>${p.team
+          .filter((t) => t.actief !== false || p.delegaties.includes(t.id))
           .map(
             (t) => `<tr><td>${h(t.naam)}</td><td>${
-              ol
-                ? `<select data-change="rol" data-id="${h(t.id)}">${Object.entries(ROL_LABEL).map(([k, l]) => `<option value="${k}"${t.rol === k ? " selected" : ""}>${l}</option>`).join("")}</select>`
-                : h(ROL_LABEL[t.rol])
+              beheer
+                ? `<select data-change="rol" data-id="${h(t.id)}">${Object.entries(m.ROL_LABEL).map(([k, l]) => `<option value="${k}"${t.rol === k ? " selected" : ""}>${l}</option>`).join("")}</select>`
+                : h(m.bevoegdheidLabel(t))
             }</td><td>${
               t.rol === "ontwerpcoordinator"
                 ? ol
@@ -179,8 +182,9 @@ function projectScherm() {
             }</td></tr>`,
           )
           .join("")}</tbody></table>
-        ${ol ? `<form data-form="teamlid" class="row-inline team-add"><input name="naam" placeholder="Naam nieuw teamlid"><select name="rol">${Object.entries(ROL_LABEL).map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select><button class="btn sm">Toevoegen</button></form>` : ""}
-        <p class="hint">De ontwerpleider keurt goed; een ontwerpcoördinator alleen met delegatie. Niemand keurt zijn eigen registratie goed.</p></div>
+        ${beheer ? `<form data-form="teamlid" class="row-inline team-add"><input name="naam" placeholder="Naam nieuw teamlid"><select name="rol">${Object.entries(m.ROL_LABEL).map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select><button class="btn sm">Toevoegen</button></form>` : ""}
+        ${S.portaalModus ? '<p class="hint">Team en bevoegdheden worden beheerd in Projectorganisatie (Projectportaal). Delegeren kan hier.</p>' : ""}
+        <p class="hint">De ontwerpleider of ontwerpmanager keurt goed; een ontwerpcoördinator alleen met delegatie. Niemand keurt zijn eigen registratie goed.</p></div>
       <details class="card pad"><summary class="label">Projectlogboek (${p.logboek.length})</summary><ul class="tijdlijn">${[...p.logboek]
         .reverse()
         .slice(0, 30)
@@ -432,7 +436,7 @@ function objectDetail(code: string) {
     <p class="muted">${[o.locatie, o.extern ? `extern — ${o.eigenaarOrganisatie ?? ""}` : ""].filter(Boolean).map(h).join(" · ")}</p>
     <div class="row-inline"><span>Verantwoordelijke:</span>${
       ol
-        ? `<select data-change="obj-eigenaar" data-code="${h(code)}"><option value="">${effectief && !eigen ? `(erft: ${h(m.naamVan(p, effectief))})` : "–"}</option>${p.team.map((t) => `<option value="${h(t.id)}"${t.id === eigen ? " selected" : ""}>${h(t.naam)}</option>`).join("")}</select>`
+        ? `<select data-change="obj-eigenaar" data-code="${h(code)}"><option value="">${effectief && !eigen ? `(erft: ${h(m.naamVan(p, effectief))})` : "–"}</option>${p.team.filter((t) => t.actief !== false || t.id === eigen).map((t) => `<option value="${h(t.id)}"${t.id === eigen ? " selected" : ""}>${h(t.naam)}</option>`).join("")}</select>`
         : `<b>${h(effectief ? m.naamVan(p, effectief) : "–")}</b>${effectief && !eigen ? " <small class='muted'>(van bovenliggend object)</small>" : ""}`
     }</div></div>
     <div class="card pad"><div class="row-inline spread"><div class="label">Registraties (${regs.length})</div>
@@ -644,15 +648,22 @@ function vraagWieIkBen() {
   const p = S.p!;
   void vraag(
     "Wie ben je?",
-    `<p>Kies als wie je in dit project werkt. Je kunt rechtsboven wisselen om de rollen te testen.</p><label>Naam<select name="ik" autofocus>${p.team.map((t) => `<option value="${h(t.id)}">${h(t.naam)} (${h(ROL_LABEL[t.rol])})</option>`).join("")}</select></label>`,
+    `<p>Kies als wie je in dit project werkt. Je kunt rechtsboven wisselen om de rollen te testen.</p><label>Naam<select name="ik" autofocus>${ikOpties(p, null)}</select></label>`,
     { ok: "Verder", annuleer: false },
   ).then((fd) => {
     if (fd) zetIk(String(fd.get("ik")));
   });
 }
 
+/** Keuzes voor "Ik ben" en "Wie ben je?": actieve teamleden met een bevoegdheid, met naam en bevoegdheidslabel. */
+const ikOpties = (p: m.Project, gekozen: string | null) =>
+  m
+    .kiesbaar(p)
+    .map((t) => `<option value="${h(t.id)}"${t.id === gekozen ? " selected" : ""}>${h(t.naam)} (${h(m.bevoegdheidLabel(t))})</option>`)
+    .join("");
+
 function zetIk(id: string) {
-  if (!S.p || !m.persoon(S.p, id)) return;
+  if (!S.p || !m.magKiezen(S.p, id)) return;
   S.ik = id;
   S.correctie = false;
   schrijf(ikSleutel(S.p), id);
@@ -837,6 +848,12 @@ function nietInPortaal() {
   return true;
 }
 
+/** Team en bevoegdheden worden in het portaal beheerd (Projectorganisatie). */
+function teamInPortaal() {
+  toast("Het team wordt beheerd in Projectorganisatie (Projectportaal).", true);
+  return undefined;
+}
+
 // ---------- Gebeurtenissen ----------
 
 const ACTIES: Record<string, (el: HTMLElement, e: Event) => void | Promise<void>> = {
@@ -978,7 +995,7 @@ const WIJZIG: Record<string, (el: HTMLInputElement & HTMLSelectElement) => void>
     if (el.value) void R.overgang(el.dataset.id!, el.value as m.OvergangActie);
   },
   eigenaar: (el) => doe((q) => m.werkBij(q, S.ik, el.dataset.id!, { eigenaar: el.value || null }), "Eigenaar gewijzigd"),
-  rol: (el) => doe((q) => m.wijzigRol(q, S.ik, el.dataset.id!, el.value as m.Rol), "Rol gewijzigd") ?? herteken(),
+  rol: (el) => (S.portaalModus ? teamInPortaal() : doe((q) => m.wijzigRol(q, S.ik, el.dataset.id!, el.value as m.Rol), "Rol gewijzigd")) ?? herteken(),
   delegatie: (el) => doe((q) => m.delegeer(q, S.ik, el.dataset.id!, el.checked), el.checked ? "Delegatie gegeven" : "Delegatie ingetrokken") ?? herteken(),
   "obj-eigenaar": (el) => doe((q) => m.zetEigenaar(q, S.ik, el.dataset.code!, el.value || null), "Verantwoordelijke gewijzigd"),
   onderliggend: (el) => {
@@ -1008,7 +1025,7 @@ const FORMULIEREN: Record<string, (form: HTMLFormElement, fd: FormData) => void>
         }),
       "Projectgegevens opgeslagen",
     ),
-  teamlid: (_f, fd) => doe((q) => m.voegToeAanTeam(q, S.ik, { naam: String(fd.get("naam")), rol: fd.get("rol") as m.Rol }), "Teamlid toegevoegd"),
+  teamlid: (_f, fd) => S.portaalModus ? teamInPortaal() : doe((q) => m.voegToeAanTeam(q, S.ik, { naam: String(fd.get("naam")), rol: fd.get("rol") as m.Rol }), "Teamlid toegevoegd"),
   "doc-objecten": (_f, fd) => doe((q) => m.zetDocumentObjecten(q, S.ik, S.document!, codes(fd)), "Objecten opgeslagen"),
   revisie: (_f, fd) => doe((q) => m.legRevisieVast(q, S.ik, S.document!, String(fd.get("rev"))), "Revisie vastgelegd"),
 };

@@ -181,7 +181,7 @@ export function laadProject(p: m.Project, bestandsnaam: string, handle: Handle |
   S.correctie = false;
   S.tab = "project";
   const ik = lees<string>(ikSleutel(p));
-  S.ik = ik && m.persoon(p, ik) ? ik : "";
+  S.ik = ik && m.magKiezen(p, ik) ? ik : "";
   bewaarBackup();
 }
 

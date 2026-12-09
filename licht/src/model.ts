@@ -10,8 +10,14 @@ import { tekstHash } from "@/domain/hash";
 import { STATUS_LABEL } from "@/domain/labels";
 
 export type RegistratieType = "issue" | "afwijking" | "wijziging" | "ontwerpkeuze" | "raakvlak";
-export type Rol = "teamlid" | "ontwerpcoordinator" | "ontwerpleider";
-export type Persoon = { id: string; naam: string; rol: Rol };
+export type Rol = "teamlid" | "ontwerpcoordinator" | "ontwerpleider" | "ontwerpmanager";
+/** Bevoegdheid uit Projectorganisatie (portaal); '' is geen bevoegdheid (bijv. opdrachtgever of externe partij). */
+export type Bevoegdheid = "" | Rol;
+/**
+ * Teamlid. `bevoegdheid` en `actief` komen alleen uit het portaal: zonder `bevoegdheid` (lokaal team of oude
+ * portaalstructuur) telt alleen de rol; `actief: false` is een lid dat niet meer (actief) in het portaal staat.
+ */
+export type Persoon = { id: string; naam: string; rol: Rol; bevoegdheid?: Bevoegdheid; actief?: boolean };
 export type Obj = {
   code: string;
   naam: string;
@@ -145,8 +151,19 @@ export function leesProject(tekst: string): Project {
 export const persoon = (p: Project, id: string | null | undefined) => p.team.find((t) => t.id === id);
 export const naamVan = (p: Project, id: string | null | undefined) => persoon(p, id)?.naam ?? "–";
 export const rolVan = (p: Project, wie: string): Rol | null => persoon(p, wie)?.rol ?? null;
-export const isOntwerpleider = (p: Project, wie: string) => rolVan(p, wie) === "ontwerpleider";
-export const magBeoordelen = (p: Project, wie: string) => ["ontwerpleider", "ontwerpcoordinator"].includes(rolVan(p, wie) ?? "");
+export const ROL_LABEL: Record<Rol, string> = { teamlid: "Teamlid", ontwerpcoordinator: "Ontwerpcoördinator", ontwerpleider: "Ontwerpleider", ontwerpmanager: "Ontwerpmanager" };
+/** Ontwerpleider en ontwerpmanager: de ontwerpmanager heeft overal minstens de rechten van een ontwerpleider. */
+export const isLeiding = (rol: Rol | null | undefined) => rol === "ontwerpleider" || rol === "ontwerpmanager";
+export const isOntwerpleider = (p: Project, wie: string) => isLeiding(rolVan(p, wie));
+export const magBeoordelen = (p: Project, wie: string) => isLeiding(rolVan(p, wie)) || rolVan(p, wie) === "ontwerpcoordinator";
+/** Kan als "Ik ben" gekozen worden: actief en met een bevoegdheid (lokaal team: altijd). */
+export const kanKiezen = (t: Persoon) => t.actief !== false && t.bevoegdheid !== "";
+export const kiesbaar = (p: Project) => p.team.filter(kanKiezen);
+export const magKiezen = (p: Project, id: string | null | undefined) => {
+  const t = persoon(p, id);
+  return !!t && kanKiezen(t);
+};
+export const bevoegdheidLabel = (t: Persoon) => (t.bevoegdheid === "" ? "Geen bevoegdheid" : ROL_LABEL[t.rol]);
 
 function lid(p: Project, wie: string) {
   if (!rolVan(p, wie)) throw new Fout("Je staat niet in het projectteam.");
@@ -157,7 +174,7 @@ function alleenOL(p: Project, wie: string, wat: string) {
 
 export function magGoedkeuren(p: Project, wie: string, r: Registratie): { ok: true } | { ok: false; reden: string } {
   const rol = rolVan(p, wie);
-  if (rol !== "ontwerpleider" && rol !== "ontwerpcoordinator") return { ok: false, reden: "Geen bevoegdheid" };
+  if (!isLeiding(rol) && rol !== "ontwerpcoordinator") return { ok: false, reden: "Geen bevoegdheid" };
   if (r.door === wie) return { ok: false, reden: "Opsteller mag niet zelf goedkeuren" };
   if (rol === "ontwerpcoordinator" && !p.delegaties.includes(wie)) return { ok: false, reden: "Geen delegatie" };
   return { ok: true };
@@ -175,7 +192,7 @@ export function wijzigRol(p: Project, wie: string, id: string, rol: Rol) {
   alleenOL(p, wie, "beheert het team");
   const t = persoon(p, id);
   if (!t) throw new Fout("Teamlid bestaat niet");
-  if (t.rol === "ontwerpleider" && rol !== "ontwerpleider" && p.team.filter((x) => x.rol === "ontwerpleider").length === 1)
+  if (isLeiding(t.rol) && !isLeiding(rol) && p.team.filter((x) => isLeiding(x.rol)).length === 1)
     throw new Fout("Er moet minstens één ontwerpleider blijven");
   t.rol = rol;
   if (rol !== "ontwerpcoordinator") p.delegaties = p.delegaties.filter((d) => d !== id);

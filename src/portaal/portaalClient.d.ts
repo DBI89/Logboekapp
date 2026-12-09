@@ -15,7 +15,17 @@ export type PortaalObject = {
   uri?: string | null;
 };
 
-export type PortaalTeamlid = { id: string; naam: string; organisatie?: string; rol?: string; email?: string };
+export type PortaalTeamlid = {
+  id: string;
+  naam: string;
+  organisatie?: string;
+  rol?: string;
+  email?: string;
+  /** Schema 2 (Projectorganisatie): '' is geen bevoegdheid. Ontbreekt in schema 1. */
+  bevoegdheid?: "" | "ontwerpmanager" | "ontwerpleider" | "ontwerpcoordinator" | "teamlid";
+  /** Schema 2: standaard true. */
+  actief?: boolean;
+};
 
 export type Projectstructuur = {
   format: "projectstructuur";

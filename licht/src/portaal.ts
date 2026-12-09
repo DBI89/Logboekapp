@@ -34,12 +34,27 @@ export function alsSamenvatting(x: unknown): { app: "logboek"; registraties: unk
 const rolUitPortaal = (rol: unknown): m.Rol =>
   /ontwerpleider/i.test(tekst(rol)) ? "ontwerpleider" : /co[oö]rdinator/i.test(tekst(rol)) ? "ontwerpcoordinator" : "teamlid";
 
-/** De (eerste) ontwerpleider: hij voert de objectsync en de overname uit. */
-export const ontwerpleider = (p: m.Project) => p.team.find((t) => t.rol === "ontwerpleider")!.id;
+const BEVOEGDHEDEN: m.Bevoegdheid[] = ["", "ontwerpmanager", "ontwerpleider", "ontwerpcoordinator", "teamlid"];
+/** Bevoegdheid uit Projectorganisatie (schema 2), of null zonder (geldige) bevoegdheid: dan geldt de vrije rol. */
+const bevoegdheidUitPortaal = (v: unknown): m.Bevoegdheid | null => (typeof v === "string" && (BEVOEGDHEDEN as string[]).includes(v) ? (v as m.Bevoegdheid) : null);
+
+const zetActief = (t: m.Persoon, actief: boolean) => {
+  if (actief) delete t.actief;
+  else t.actief = false;
+};
+
+/** De (eerste) ontwerpleider of ontwerpmanager, bij voorkeur actief: hij voert de objectsync en de overname uit. */
+export const ontwerpleider = (p: m.Project) => (p.team.find((t) => m.isLeiding(t.rol) && t.actief !== false) ?? p.team.find((t) => m.isLeiding(t.rol))!).id;
 
 /**
- * Het project bij het portaal houden: naam en nummer uit het portaal, ontbrekende fasen erbij, ontbrekende teamleden
- * erbij (id van het portaal, rol uit de portaalrol) en altijd een ontwerpleider. Bestaande teamleden en rollen blijven.
+ * Het project bij het portaal houden: naam en nummer uit het portaal, ontbrekende fasen erbij en het team uit het
+ * portaal (Projectorganisatie) als bron:
+ * - bestaande leden worden bijgewerkt op portaal-id (naam, rol uit de bevoegdheid; zonder bevoegdheid uit de vrije
+ *   rol), nieuwe leden komen erbij;
+ * - leden die niet (meer) of niet actief in het portaal staan worden inactief, niet verwijderd (registraties verwijzen
+ *   ernaar). Zonder team in het portaal blijft het lokale team zoals het is;
+ * - delegaties blijven lokaal en vervallen bij wie geen ontwerpcoördinator meer is;
+ * - de plaatshouder-ontwerpleider alleen als er geen actieve ontwerpleider of ontwerpmanager is.
  */
 export function koppelPortaal(p: m.Project, s: Projectstructuur) {
   const naam = tekst(s.project?.naam).trim();
@@ -49,18 +64,40 @@ export function koppelPortaal(p: m.Project, s: Projectstructuur) {
   const og = tekst(s.project?.opdrachtgever).trim();
   if (og && !p.meta.opdrachtgever) p.meta.opdrachtgever = og;
   for (const f of (s.fasen ?? []).map((x) => tekst(x).trim()).filter(Boolean)) if (!p.fasen.includes(f)) p.fasen.push(f);
-  for (const t of s.team ?? []) {
-    if (!t || typeof t !== "object") continue;
+
+  const portaalTeam = (Array.isArray(s.team) ? s.team : []).filter((t) => t && typeof t === "object");
+  const portaalIds = new Set(portaalTeam.map((t) => tekst(t.id).trim()).filter(Boolean));
+  const bijgewerkt = new Set<m.Persoon>();
+  for (const t of portaalTeam) {
     const id = tekst(t.id).trim();
     const tNaam = tekst(t.naam).trim() || "Teamlid";
-    if (p.team.some((x) => x.id === id || x.naam === tNaam)) continue;
-    p.team.push({ id: id || nieuwId(), naam: tNaam, rol: rolUitPortaal(t.rol) });
+    const bevoegdheid = bevoegdheidUitPortaal(t.bevoegdheid);
+    const rol: m.Rol = bevoegdheid === null ? rolUitPortaal(t.rol) : bevoegdheid || "teamlid";
+    // Op portaal-id; een lokaal lid zonder portaal-id met dezelfde naam (van vóór de koppeling) telt als hetzelfde lid.
+    const lid =
+      (id ? p.team.find((x) => x.id === id) : undefined) ??
+      p.team.find((x) => !bijgewerkt.has(x) && !portaalIds.has(x.id) && x.id !== OL_PORTAAL.id && x.naam === tNaam);
+    const doel = lid ?? { id: id || nieuwId(), naam: tNaam, rol };
+    if (!lid) p.team.push(doel);
+    doel.naam = tNaam;
+    doel.rol = rol;
+    if (bevoegdheid === null) delete doel.bevoegdheid;
+    else doel.bevoegdheid = bevoegdheid;
+    zetActief(doel, t.actief !== false);
+    bijgewerkt.add(doel);
   }
-  if (!p.team.some((t) => t.rol === "ontwerpleider")) {
-    const al = p.team.find((t) => t.id === OL_PORTAAL.id);
-    if (al) al.rol = "ontwerpleider";
-    else p.team.push({ ...OL_PORTAAL });
-  }
+  // Het portaalteam is de bron: wie er niet (meer) in staat wordt inactief. Zonder portaalteam: niets wijzigen.
+  if (portaalTeam.length) for (const t of p.team) if (!bijgewerkt.has(t) && t.id !== OL_PORTAAL.id) zetActief(t, false);
+  p.delegaties = p.delegaties.filter((d) => m.rolVan(p, d) === "ontwerpcoordinator");
+
+  const leiding = p.team.some((t) => t.id !== OL_PORTAAL.id && m.isLeiding(t.rol) && t.actief !== false);
+  const ph = p.team.find((t) => t.id === OL_PORTAAL.id);
+  if (leiding) {
+    if (ph) zetActief(ph, false);
+  } else if (ph) {
+    ph.rol = "ontwerpleider";
+    zetActief(ph, true);
+  } else p.team.push({ ...OL_PORTAAL });
 }
 
 /** Nieuw project voor het portaal: nummer, naam en opdrachtgever, fasen (eerste actief) en team uit de structuur. */
