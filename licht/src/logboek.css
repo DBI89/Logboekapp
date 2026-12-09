@@ -146,3 +146,8 @@ td.nowrap,.nowrap{white-space:nowrap}
 .rapport-tabellen{margin-top:6px}
 .rapport-tabellen .table-wrap{margin-bottom:6px}
 .pn-main>.blok:last-child{margin-bottom:0}
+
+/* Projectportaal: filterbalk onder de kop */
+#portaalfilter:empty{display:none}
+#portaalfilter{padding:8px 16px 0}
+.filterbalk{display:flex;align-items:center;gap:10px;padding:6px 10px;border-radius:8px;background:var(--accent-soft);color:var(--ink);font-weight:500}

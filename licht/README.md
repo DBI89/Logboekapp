@@ -18,6 +18,20 @@ ongedaan. Er is geen AI in deze versie; het voorstel bij meldingen werkt op tref
 
 Let op: als twee mensen tegelijk in hetzelfde projectbestand werken, wint de laatste die opslaat.
 
+## In het Projectportaal
+
+Het portaal zet dit bestand als `apps/logboek.html` neer en opent het met een project (en eventueel een object) als
+context. De app herkent dat zelf en werkt dan in portaalmodus:
+
+- Het projectbestand staat als appstaat `logboek` in het portaal; er is geen browserkopie en geen bestand op schijf.
+  Zonder appstaat maakt de app een project uit de portaalstructuur (nummer, naam, team, fasen, objecten) en neemt
+  hij de registraties eenmalig over uit de logboek-samenvatting van het portaal.
+- Bij elke start worden de objecten uit het portaal bijgewerkt; registraties blijven altijd staan.
+- Na elke wijziging (1 s later) en bij **← Portaal** bewaart de app de appstaat en de samenvatting in het portaal.
+- Is de app vanuit een object geopend, dan staat er een filterbalk *Gefilterd op …*; ✕ heft het filter op.
+- Nieuw, Openen, Opslaan als bestand, Voorbeeldproject en de import van de objectstructuur zijn er niet; exports wel.
+- Is de appstaat niet te lezen, dan opent de app alleen-lezen. Is het portaal niet bereikbaar, dan meldt de app dat.
+
 ## Bouwen en testen
 
 ```bash
@@ -25,8 +39,9 @@ npm run build:licht
 ```
 
 ```bash
-npm run e2e:licht
+npm run e2e:licht            # alle browsertests van de lichte versie, ook de portaalmodus
+npm run e2e:licht:portaal    # alleen de portaalmodus
 ```
 
 De regels staan in `src/model.ts` en volgen de volledige app (`/src/domain`); de unittests staan in
-`tests/model.test.ts` en draaien mee met `npm test`.
+`tests/model.test.ts` en `tests/portaal.test.ts` en draaien mee met `npm test`.

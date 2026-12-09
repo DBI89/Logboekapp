@@ -3,8 +3,9 @@ import * as m from "./model";
 import { STATUS_LABEL, TYPE_LABEL, ROL_LABEL, BRON_LABEL } from "@/domain/labels";
 import { VELDEN, type Veld } from "@/lib/veldconfig";
 import { SOORTEN } from "@/lib/soorten";
-import { S, h, datum, datumTijd, doe, toast, vraag, bevestig, kiezer, codes, herteken, type Kol } from "./kern";
+import { S, h, datum, datumTijd, doe, toast, vraag, bevestig, kiezer, codes, herteken, filterVoorstel, type Kol } from "./kern";
 import { tabel } from "./tabel";
+import { registratieBinnenFilter } from "./portaal";
 
 const KEUZE: Record<string, Record<string, string>> = {
   prioriteit: { hoog: "Hoog", normaal: "Normaal", laag: "Laag" },
@@ -56,8 +57,9 @@ export function kolommen(type: m.RegistratieType): Kol[] {
 }
 
 export function rijen(p: m.Project, type: m.RegistratieType) {
+  const f = S.portaalFilter;
   return p.registraties
-    .filter((r) => r.type === type)
+    .filter((r) => r.type === type && (!f || registratieBinnenFilter(p, r, f.codes)))
     .sort((a, b) => a.nummer.localeCompare(b.nummer))
     .map((r) => ({
       id: r.id,
@@ -406,7 +408,7 @@ export function gaNaar(id: string) {
 export async function nieuwDirect(type: m.RegistratieType) {
   const fd = await vraag(
     NIEUW[type],
-    `<label>Titel<input name="titel" autofocus></label>${kiezer("objecten", [], type === "raakvlak" ? "Objecten (minstens twee, op hetzelfde niveau)" : "Objecten")}<p class="hint">De registratie opent onder de tabel; daar vul je de overige velden in.</p>`,
+    `<label>Titel<input name="titel" autofocus></label>${kiezer("objecten", filterVoorstel(), type === "raakvlak" ? "Objecten (minstens twee, op hetzelfde niveau)" : "Objecten")}<p class="hint">De registratie opent onder de tabel; daar vul je de overige velden in.</p>`,
     { ok: "Aanmaken", controle: (f) => (String(f.get("titel")).trim() ? null : "Titel is verplicht") },
   );
   if (!fd) return;

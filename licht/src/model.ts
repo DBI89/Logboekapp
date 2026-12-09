@@ -499,7 +499,17 @@ export const haal = (p: Project, id: string) => {
 };
 export const opNummer = (p: Project, nummer: string) => p.registraties.find((x) => x.nummer === nummer);
 
-const BEGIN: Record<RegistratieType, string> = { issue: "open", afwijking: "concept", wijziging: "concept", ontwerpkeuze: "concept", raakvlak: "concept" };
+export const BEGIN: Record<RegistratieType, string> = { issue: "open", afwijking: "concept", wijziging: "concept", ontwerpkeuze: "concept", raakvlak: "concept" };
+
+/** De statussen die de workflow per type kent (zoals src/lib/soorten.ts van de volledige app); de eerste is de beginstatus. */
+const GOEDKEURING = ["concept", "ter_goedkeuring", "goedgekeurd", "afgewezen", "verwerkt", "vervangen"];
+export const STATUSSEN: Record<RegistratieType, string[]> = {
+  issue: ["open", "in_behandeling", "opgelost", "vervallen"],
+  afwijking: GOEDKEURING,
+  wijziging: GOEDKEURING,
+  ontwerpkeuze: GOEDKEURING,
+  raakvlak: ["concept", "afgestemd", "verwerkt", "vastgesteld", "vervangen"],
+};
 
 export function maakRegistratie(
   p: Project,

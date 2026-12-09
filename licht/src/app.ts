@@ -9,11 +9,14 @@ import { STATUS_LABEL, TYPE_LABEL, TYPE_MEERVOUD, ROL_LABEL, BRON_LABEL } from "
 import {
   S, h, $, datum, datumTijd, doe, toast, vraag, bevestig, kiezer, codes, ongedaan, laadProject, schrijfBestand, bewaarBackup,
   zetTekenaar, herteken, toonDialoog, sluitDialoog, kiezerToevoegen, kiezerWeg, bestandsnaamVoor, foutTekst, ikSleutel, BACKUP,
+  zetPortaalOpslag, filterVoorstel,
 } from "./kern";
 import { tabel, openFilter, sluitFilter, filterActie, filterInvoer, wisFilters, zichtbareRijen } from "./tabel";
 import * as R from "./registraties";
 import { bewaarAlsDownload, kanDirectSchrijven, openProjectbestand, kiesOpslaglocatie, kiesBestand, lees, schrijf } from "./opslag";
 import LOGO from "./logo.txt";
+import { verbindPortaal, heeftPortaalContext, toonPortaalOnbereikbaar, type Portaal } from "@/portaal/portaalClient";
+import { PORTAAL_OPTIES, laadUitPortaal, filterVoor, maakBewaarder, objectenBinnenFilter, type Bewaarder } from "./portaal";
 
 const TABS: { id: string; label: string }[] = [
   { id: "project", label: "Project" },
@@ -30,12 +33,14 @@ function tekenSchil() {
     <div class="brand"><img src="${LOGO}" alt="Nobleo bouw &amp; infra"><div><b>Ontwerp<span>logboek</span> · <span id="project-name" style="color:#fff"></span></b><small id="file-state"></small></div></div>
     <nav class="tabs" role="tablist" id="tabs"></nav>
     <div class="actions">
+      <button class="btn" data-act="portaal-terug" title="Terug naar het Projectportaal" hidden>← Portaal</button>
       <label class="ik" title="Als wie werk je? (om de rollen te testen)"><span>Ik ben</span><select id="ik" data-change="ik"></select></label>
       <button class="btn" data-act="undo" title="Ongedaan maken (Ctrl+Z)">↶</button><button class="btn" data-act="redo" title="Opnieuw (Ctrl+Y)">↷</button>
       <button class="btn" data-act="nieuw">Nieuw</button><button class="btn" data-act="openen">Openen</button><button class="btn" data-act="opslaan">Opslaan</button>
       <button class="btn primary" data-act="importeren">Importeren</button>
     </div></header>
     <div id="banner" hidden></div>
+    <div id="portaalfilter"></div>
     <main><div class="wrap" id="view"></div></main>
     <datalist id="dl-objecten"></datalist>
     <dialog id="dialog"></dialog>`;
@@ -45,7 +50,9 @@ let vorigeDatalist = "";
 function teken() {
   const p = S.p;
   $("#project-name")!.textContent = p ? p.meta.naam : "Geen project";
-  $("#file-state")!.textContent = !p
+  $("#file-state")!.textContent = S.portaalModus
+    ? portaalStatus()
+    : !p
     ? "Geen bestand geopend"
     : S.handle
       ? S.gewijzigd
@@ -61,14 +68,18 @@ function teken() {
   const ik = $<HTMLSelectElement>("#ik")!;
   ik.closest("label")!.hidden = !p;
   if (p) ik.innerHTML = `${S.ik ? "" : '<option value="">Kies…</option>'}${p.team.map((t) => `<option value="${h(t.id)}"${t.id === S.ik ? " selected" : ""}>${h(t.naam)} (${h(ROL_LABEL[t.rol])})</option>`).join("")}`;
-  for (const [act, uit] of [["undo", !S.undo.length], ["redo", !S.redo.length], ["opslaan", !p], ["importeren", !p]] as const)
-    ($(`[data-act="${act}"]`) as HTMLButtonElement).disabled = uit;
+  for (const [act, uit] of [["undo", !S.undo.length || S.alleenLezen], ["redo", !S.redo.length || S.alleenLezen], ["opslaan", !p], ["importeren", !p || S.alleenLezen]] as const)
+    ($(`.top [data-act="${act}"]`) as HTMLButtonElement).disabled = uit;
+  // In het portaal: geen eigen bestanden (projectbestand, nieuw, openen), wel terug naar het portaal.
+  for (const act of ["nieuw", "openen", "opslaan"]) ($(`.top [data-act="${act}"]`) as HTMLElement).hidden = S.portaalModus;
+  ($('.top [data-act="portaal-terug"]') as HTMLElement).hidden = !PT.portaal;
+  tekenPortaalBalken();
   if (p) {
     const dl = m.actieveObjecten(p).filter((o) => o.niveau <= 3).map((o) => `<option value="${h(o.code)}">${h(o.naam)}</option>`).join("");
     if (dl !== vorigeDatalist) $("#dl-objecten")!.innerHTML = vorigeDatalist = dl;
   }
   const view = $("#view")!;
-  if (!p) view.innerHTML = leegScherm();
+  if (!p) view.innerHTML = S.portaalModus ? `<div class="empty-state card"><b>Projectportaal</b>${PT.onbereikbaar ? "Het Projectportaal is niet bereikbaar; er is niets geladen." : "Het logboek wordt uit het Projectportaal geladen…"}</div>` : leegScherm();
   else if (!S.ik) view.innerHTML = `<div class="empty-state card"><b>Wie ben je?</b>Kies rechtsboven als wie je werkt.</div>`;
   else {
     const scherm: Record<string, () => string> = { project: projectScherm, inbox: inboxScherm, objecten: objectenScherm, documenten: documentenScherm };
@@ -211,7 +222,8 @@ async function startFase(fase: string) {
 function inboxScherm() {
   const p = S.p!;
   const beoordelaar = m.magBeoordelen(p, S.ik);
-  const lijst = p.meldingen.filter((x) => S.inboxAlle || x.status === "nieuw");
+  const f = S.portaalFilter;
+  const lijst = p.meldingen.filter((x) => (S.inboxAlle || x.status === "nieuw") && (!f || objectenBinnenFilter(x.objecten, f.codes)));
   const rijen = [...lijst]
     .sort((a, b) => b.op.localeCompare(a.op))
     .map((x) => {
@@ -291,6 +303,8 @@ async function snelMelden(tekst: string) {
     if (!fd) return;
     objecten = fd.getAll("o").map(String);
   } else if (/#/.test(tekst) && !s.object) toast("Geen object gevonden bij je #-woord; de melding wordt zonder object vastgelegd.");
+  // Onder het portaalfilter krijgt een melding zonder object het filterobject, zodat hij in de lijst blijft.
+  if (!objecten.length && !/#/.test(tekst)) objecten = filterVoorstel();
   const uit = doe((q) => m.meld(q, S.ik, { titel: s.titel, omschrijving: s.titel, objecten }), (x) => `${x.nummer} gemeld`);
   if (uit) $<HTMLInputElement>('[data-form="snel"] input')!.value = "";
 }
@@ -298,7 +312,7 @@ async function snelMelden(tekst: string) {
 async function uitgebreidMelden() {
   const fd = await vraag(
     "Nieuwe melding",
-    `<label>Titel<input name="titel" autofocus></label><label>Omschrijving<textarea name="omschrijving" rows="4"></textarea></label>${kiezer("objecten", [])}
+    `<label>Titel<input name="titel" autofocus></label><label>Omschrijving<textarea name="omschrijving" rows="4"></textarea></label>${kiezer("objecten", filterVoorstel())}
      <div class="grid2"><label>Bron<select name="bron">${Object.entries(BRON_LABEL).map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></label><label>Verwijzing (mail, overleg, document)<input name="ref"></label></div>`,
     { ok: "Melden", breed: true, controle: (f) => (!String(f.get("titel")).trim() ? "Titel is verplicht" : !String(f.get("omschrijving")).trim() ? "Omschrijving is verplicht" : null) },
   );
@@ -366,7 +380,9 @@ function objectenScherm() {
   const p = S.p!;
   const actief = m.actieveObjecten(p);
   if (!actief.length)
-    return `<div class="page-head"><div><h1>Objecten</h1></div></div><div class="empty-state card"><b>Nog geen objectstructuur</b>Importeer de OTL-export (csv) via <button class="link" data-act="importeren">Importeren</button>.</div>`;
+    return `<div class="page-head"><div><h1>Objecten</h1></div></div><div class="empty-state card"><b>Nog geen objectstructuur</b>${
+      S.portaalModus ? "De objecten komen uit het Projectportaal; daar staan voor dit project nog geen objecten." : 'Importeer de OTL-export (csv) via <button class="link" data-act="importeren">Importeren</button>.'
+    }</div>`;
   const tel = m.telling(p);
   const kinderen = new Map<string | null, m.Obj[]>();
   for (const o of actief) {
@@ -543,7 +559,9 @@ const IMP = {
 function openImport() {
   const p = S.p!;
   if (!m.isOntwerpleider(p, S.ik)) return toast("Alleen de ontwerpleider mag importeren", true);
+  if (S.alleenLezen) return toast("Alleen lezen: importeren is uitgeschakeld.", true);
   Object.assign(IMP, { fase: p.actieveFase, bestand: "", objecten: null, documenten: null, fouten: [] });
+  if (S.portaalModus) IMP.soort = "documenten"; // objecten komen uit het portaal
   tekenImport();
 }
 
@@ -563,12 +581,12 @@ function tekenImport() {
   }
   const klaar = !IMP.fouten.length && (IMP.soort === "objecten" ? !!IMP.objecten : !!IMP.documenten);
   toonDialoog(`<div class="d-head">Importeren</div><div class="d-body">
-    <div class="seg"><button type="button" class="${IMP.soort === "objecten" ? "on" : ""}" data-act="imp-soort" data-soort="objecten">Objectstructuur (OTL)</button><button type="button" class="${IMP.soort === "documenten" ? "on" : ""}" data-act="imp-soort" data-soort="documenten">Documentenlijst</button></div>
+    <div class="seg">${S.portaalModus ? "" : `<button type="button" class="${IMP.soort === "objecten" ? "on" : ""}" data-act="imp-soort" data-soort="objecten">Objectstructuur (OTL)</button>`}<button type="button" class="${IMP.soort === "documenten" ? "on" : ""}" data-act="imp-soort" data-soort="documenten">Documentenlijst</button></div>
     ${
       IMP.soort === "objecten"
         ? `<p>CSV-export van de objectstructuur met de kolommen <span class="mono">code;naam;niveau;objecttype;toepassing;locatie;ouder_code;extern;eigenaar_organisatie</span>. Objecten die verdwijnen worden inactief; hun koppelingen komen bij Objecten onder <i>Te herkoppelen</i>.</p>
            <label>Fase van deze export<select data-change="imp-fase">${p.fasen.map((f) => `<option${f === IMP.fase ? " selected" : ""}>${h(f)}</option>`).join("")}</select></label>`
-        : `<p>CSV-export van de documentenlijst met de kolommen <span class="mono">nummer;titel;discipline;revisie;status;fase;objecten</span> (objecten gescheiden door een komma).</p>`
+        : `${S.portaalModus ? '<p class="hint">De objectstructuur komt uit het Projectportaal en wordt bij elke start bijgewerkt.</p>' : ""}<p>CSV-export van de documentenlijst met de kolommen <span class="mono">nummer;titel;discipline;revisie;status;fase;objecten</span> (objecten gescheiden door een komma).</p>`
     }
     <div class="row-inline"><button type="button" class="btn" data-act="imp-bestand">CSV-bestand kiezen…</button>${
       IMP.soort === "objecten"
@@ -681,6 +699,11 @@ async function openen() {
 
 async function opslaan() {
   if (!S.p) return;
+  if (S.portaalModus) {
+    if (S.alleenLezen) return toast("Alleen lezen: opslaan is uitgeschakeld.", true);
+    if (PT.bewaarder && (await PT.bewaarder.nu())) toast("Opgeslagen in het portaal");
+    return;
+  }
   try {
     if (S.handle) return await schrijfBestand().then(() => toast("Opgeslagen"));
     if (kanDirectSchrijven()) {
@@ -702,6 +725,116 @@ async function opslaan() {
   }
 }
 
+// ---------- Projectportaal ----------
+
+/** Toestand van de portaalmodus (S.portaalModus staat in de kern). */
+const PT = {
+  portaal: null as Portaal | null,
+  bewaarder: null as Bewaarder | null,
+  fout: null as string | null,
+  onbereikbaar: false,
+  /** Bewust teruggegaan zonder opslaan: niet meer waarschuwen bij het verlaten. */
+  weg: false,
+};
+
+function portaalStatus() {
+  if (!S.p) return PT.onbereikbaar ? "Projectportaal niet bereikbaar" : "Projectportaal · laden…";
+  if (S.alleenLezen) return "Projectportaal · alleen lezen";
+  const st = PT.bewaarder?.status();
+  if (!st?.tekst) return "Projectportaal";
+  const tijd = S.opgeslagenOp ? ` om ${S.opgeslagenOp.toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" })}` : "";
+  return st.tekst === "Opgeslagen in het portaal" ? `${st.tekst}${tijd}` : st.tekst;
+}
+
+function tekenPortaalBalken() {
+  const banner = $("#banner")!;
+  const alleenLezen = S.portaalModus && S.alleenLezen && !!S.p;
+  banner.hidden = !alleenLezen;
+  banner.innerHTML = alleenLezen
+    ? `<b>Alleen lezen.</b><span>Het logboek in het Projectportaal kan niet worden geladen: ${h(PT.fout ?? "onbekende fout")} Wijzigen en opslaan zijn uitgeschakeld; er wordt niets naar het portaal geschreven.</span>`
+    : "";
+  const f = S.portaalFilter;
+  $("#portaalfilter")!.innerHTML =
+    f && S.p
+      ? `<div class="filterbalk" role="status"><span>Gefilterd op ${h(f.naam)}</span> <button class="btn sm" data-act="portaalfilter-uit" title="Filter opheffen" aria-label="✕">✕</button></div>`
+      : "";
+}
+
+/**
+ * Start binnen het Projectportaal. S.portaalModus staat dan al aan (vóór het laden): geen browserkopie, geen bestand.
+ * Zonder bereikbaar portaal de melding uit de client, zonder terugval op de browserkopie.
+ */
+async function startPortaal() {
+  const portaal = await verbindPortaal(PORTAAL_OPTIES).catch(() => null);
+  if (!portaal) {
+    PT.onbereikbaar = true;
+    herteken();
+    toonPortaalOnbereikbaar({ basis: PORTAAL_OPTIES.basis });
+    return;
+  }
+  PT.portaal = portaal;
+  (window as unknown as { logboek: Record<string, unknown> }).logboek.portaal = portaal;
+  let start: Awaited<ReturnType<typeof laadUitPortaal>>;
+  try {
+    start = await laadUitPortaal(portaal);
+  } catch (e) {
+    PT.onbereikbaar = true;
+    herteken();
+    toonPortaalOnbereikbaar({ basis: PORTAAL_OPTIES.basis });
+    console.error(e);
+    return;
+  }
+  S.alleenLezen = start.alleenLezen;
+  PT.fout = start.fout;
+  laadProject(start.project, "", null, false);
+  S.portaalFilter = filterVoor(portaal);
+  if (S.portaalFilter) S.tab = "issue"; // het filter werkt op de overzichten: daar beginnen
+  if (!start.alleenLezen) {
+    const bewaarder = maakBewaarder({
+      portaal,
+      project: () => S.p,
+      portaalHeeftRegistraties: start.portaalHeeftRegistraties,
+      opStatus: (st) => {
+        if (st.tekst.startsWith("Opgeslagen in het portaal")) {
+          S.opgeslagenOp = new Date();
+          S.gewijzigd = bewaarder.openstaand();
+        }
+        if (st.fout) toast(st.tekst, true);
+        // Alleen de opslagstatus bijwerken: een hertekening zou een formulier waarin iemand typt leegmaken.
+        $("#file-state")!.textContent = portaalStatus();
+      },
+    });
+    PT.bewaarder = bewaarder;
+    zetPortaalOpslag(() => bewaarder.plan());
+  }
+  naLaden();
+  if (start.meldingen.length) toast(start.meldingen.join(" "), start.meldingen.length > 1);
+  // Eén keer bewaren na de start (Ruling 14): appstaat en een actuele samenvatting staan dan in het portaal.
+  await PT.bewaarder?.nu();
+}
+
+async function terugNaarPortaal(knop: HTMLButtonElement) {
+  if (!PT.portaal) return;
+  knop.disabled = true;
+  try {
+    if (PT.bewaarder && !(await PT.bewaarder.nu())) {
+      const toch = await bevestig("Niet opgeslagen", "De laatste wijzigingen zijn niet in het Projectportaal opgeslagen. Ga je toch terug, dan gaan ze verloren.", "Toch teruggaan", true);
+      if (!toch) return;
+    }
+    PT.weg = true;
+    PT.portaal.terugNaarPortaal();
+  } finally {
+    knop.disabled = false;
+  }
+}
+
+/** Handelingen die in het portaal niet kunnen: objecten en het projectbestand komen uit het portaal. */
+function nietInPortaal() {
+  if (!S.portaalModus) return false;
+  toast("In het Projectportaal komen project en objecten uit het portaal; dit kan hier niet.", true);
+  return true;
+}
+
 // ---------- Gebeurtenissen ----------
 
 const ACTIES: Record<string, (el: HTMLElement, e: Event) => void | Promise<void>> = {
@@ -713,17 +846,24 @@ const ACTIES: Record<string, (el: HTMLElement, e: Event) => void | Promise<void>
   },
   undo: () => ongedaan(true),
   redo: () => ongedaan(false),
-  nieuw: () => nieuwProject(),
-  openen: () => openen(),
+  nieuw: () => void (nietInPortaal() || nieuwProject()),
+  openen: () => void (nietInPortaal() || openen()),
   opslaan: () => opslaan(),
   importeren: () => openImport(),
+  "portaal-terug": (el) => terugNaarPortaal(el as HTMLButtonElement),
+  "portaalfilter-uit": () => {
+    S.portaalFilter = null;
+    herteken();
+  },
   voorbeeld: async () => {
+    if (nietInPortaal()) return;
     if (!(await nietOpgeslagenOk())) return;
     const p = maakVoorbeeld();
     laadProject(p, bestandsnaamVoor(p), null, true);
     naLaden();
   },
   herstel: () => {
+    if (nietInPortaal()) return;
     const b = lees<{ tekst: string; bestandsnaam: string }>(BACKUP);
     if (!b) return;
     const p = m.leesProject(b.tekst);
@@ -809,6 +949,7 @@ const ACTIES: Record<string, (el: HTMLElement, e: Event) => void | Promise<void>
   },
   opnemen: (el) => doe((q) => m.neemOp(q, S.ik, S.document!, el.dataset.id!), "Weer opgenomen"),
   "imp-soort": (el) => {
+    if (el.dataset.soort === "objecten" && nietInPortaal()) return;
     IMP.soort = el.dataset.soort as "objecten" | "documenten";
     Object.assign(IMP, { bestand: "", objecten: null, documenten: null, fouten: [] });
     tekenImport();
@@ -825,7 +966,7 @@ const ACTIES: Record<string, (el: HTMLElement, e: Event) => void | Promise<void>
       laadImport(DO_CSV, "Voorbeeld OTL-export DO.csv");
     } else laadImport(DOCUMENTEN_CSV, "Voorbeeld documentenlijst.csv");
   },
-  "imp-uitvoeren": () => voerImportUit(),
+  "imp-uitvoeren": () => void (IMP.soort === "objecten" && nietInPortaal() ? null : voerImportUit()),
   "dlg-sluit": () => sluitDialoog(),
 };
 
@@ -913,6 +1054,10 @@ function koppel() {
     }
   });
   window.addEventListener("beforeunload", (e) => {
+    if (S.portaalModus) {
+      if (!PT.weg && PT.bewaarder?.openstaand()) e.preventDefault();
+      return;
+    }
     if (S.p && S.gewijzigd && !S.handle) e.preventDefault();
   });
 }
@@ -920,5 +1065,9 @@ function koppel() {
 tekenSchil();
 zetTekenaar(teken);
 koppel();
-teken();
 (window as unknown as { logboek: unknown }).logboek = { S, m };
+// Vanuit het Projectportaal geopend (context in sessionStorage of de hash): portaalmodus aan vóór het laden.
+// Zonder context werkt de lichte versie zoals altijd.
+S.portaalModus = heeftPortaalContext();
+teken();
+if (S.portaalModus) void startPortaal();

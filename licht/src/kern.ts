@@ -5,6 +5,7 @@
 import * as m from "./model";
 import type { Filters, Sortering, TabelRij } from "@/lib/tabelfilter";
 import { schrijf, lees, schrijfNaar } from "./opslag";
+import type { PortaalFilter } from "./portaal";
 
 type Handle = FileSystemFileHandle;
 
@@ -28,6 +29,12 @@ export const S = {
   dicht: new Set<string>(),
   document: null as string | null,
   inboxAlle: false,
+  /** In het Projectportaal: geen browserkopie, geen projectbestand; opslaan via het portaal. Gaat aan vóór laadProject. */
+  portaalModus: false,
+  /** Alleen lezen (de appstaat in het portaal is niet te lezen): geen wijzigingen, niets opslaan. */
+  alleenLezen: false,
+  /** Filter op het object waarmee de app vanuit het portaal is geopend (met alles eronder); null = geen filter. */
+  portaalFilter: null as PortaalFilter | null,
 };
 
 export const BACKUP = "ontwerp-logboek:backup";
@@ -85,6 +92,10 @@ export const herteken = () => teken();
 /** Voert een handeling uit op een kopie; bij een fout blijft alles zoals het was. */
 export function doe<T>(fn: (p: m.Project) => T, gelukt?: string | ((r: T) => string)): T | undefined {
   if (!S.p) return undefined;
+  if (S.alleenLezen) {
+    toast(ALLEEN_LEZEN, true);
+    return undefined;
+  }
   const kopie = structuredClone(S.p);
   let uit: T;
   try {
@@ -102,8 +113,11 @@ export function doe<T>(fn: (p: m.Project) => T, gelukt?: string | ((r: T) => str
   return uit;
 }
 
+export const ALLEEN_LEZEN = "Alleen lezen: wijzigen is uitgeschakeld.";
+
 export function ongedaan(terug: boolean) {
   if (!S.p) return;
+  if (S.alleenLezen) return toast(ALLEEN_LEZEN, true);
   const van = terug ? S.undo : S.redo;
   const naar = terug ? S.redo : S.undo;
   const vorige = van.pop();
@@ -115,8 +129,17 @@ export function ongedaan(terug: boolean) {
 }
 
 let schrijfTimer = 0;
+let portaalOpslag: () => void = () => {};
+/** In het portaal: wat er na elke wijziging moet gebeuren (bewaren met debounce). */
+export const zetPortaalOpslag = (f: () => void) => (portaalOpslag = f);
+
 function naWijziging() {
   S.gewijzigd = true;
+  if (S.portaalModus) {
+    portaalOpslag();
+    herteken();
+    return;
+  }
   bewaarBackup();
   if (S.handle) {
     clearTimeout(schrijfTimer);
@@ -126,11 +149,12 @@ function naWijziging() {
 }
 
 export function bewaarBackup() {
+  if (S.portaalModus) return; // in het portaal nooit een browserkopie
   if (S.p) schrijf(BACKUP, { tekst: m.schrijfProject(S.p), bestandsnaam: S.bestandsnaam, op: new Date().toISOString() });
 }
 
 export async function schrijfBestand() {
-  if (!S.p || !S.handle) return;
+  if (!S.p || !S.handle || S.portaalModus) return;
   try {
     await schrijfNaar(S.handle, m.schrijfProject(S.p));
     S.gewijzigd = false;
@@ -242,6 +266,11 @@ export function kiezer(naam: string, gekozen: string[], label = "Objecten") {
 export const chip = (code: string) => {
   const o = S.p && m.object(S.p, code);
   return `<span class="chip" data-code="${h(code)}" title="${h(o?.naam ?? "")}"><span class="mono">${h(code)}</span> ${h(o?.naam ?? "")} <button type="button" class="x" data-act="kiezer-weg" aria-label="Verwijderen">×</button></span>`;
+};
+/** Onder het portaalfilter: het filterobject als voorstel voor een nieuwe registratie of melding. */
+export const filterVoorstel = () => {
+  const c = S.portaalFilter?.code;
+  return c && S.p && m.object(S.p, c)?.actief ? [c] : [];
 };
 export const codes = (fd: FormData, naam = "objecten") =>
   String(fd.get(naam) ?? "")
