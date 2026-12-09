@@ -137,6 +137,36 @@ test("start uit structuur en samenvatting: project, objecten en registraties uit
   expect(fouten).toEqual([]);
 });
 
+test("zonder samenvatting en zonder registraties schrijft de start niets; de eerste registratie wel", async ({ page }) => {
+  const fouten = await open(page);
+  await expect(page.locator("#project-name")).toHaveText("Van Boekel - Gemalen");
+  await expect(page.locator("#file-state")).toHaveText(/^Projectportaal/);
+  await page.waitForTimeout(1500);
+  expect(Object.keys(await docs(page))).toEqual([SPAD]);
+  await tab(page, "Issues").click();
+  await page.getByRole("button", { name: "Nieuw issue" }).click();
+  await dialoog(page).getByLabel("Titel").fill("Eerste issue");
+  await dialoog(page).getByRole("button", { name: "Aanmaken" }).click();
+  await expect.poll(async () => ((await docs(page))[SAM] as { registraties: { nummer: string }[] } | undefined)?.registraties.map((r) => r.nummer)).toEqual(["IS-0001"]);
+  expect((await opgeslagenProject(page)).registraties.length).toBe(1);
+  expect(fouten).toEqual([]);
+});
+
+test("projectnaam en -nummer zijn in het portaal niet te wijzigen", async ({ page }) => {
+  await open(page, { docs: { ...STRUCTUUR, [SAM]: BRON } });
+  await wachtOpPortaal(page);
+  await expect(page.locator('[data-form="project"] input[name="naam"]')).toBeDisabled();
+  await expect(page.locator('[data-form="project"] input[name="nummer"]')).toBeDisabled();
+  await expect(page.locator('[data-form="project"] input[name="opdrachtgever"]')).toBeEnabled();
+  await expect(page.locator('[data-form="project"]')).toContainText("beheerd in het Projectportaal");
+  // De overige projectgegevens blijven te wijzigen; naam en nummer blijven die van het portaal.
+  await page.locator('[data-form="project"] input[name="opdrachtgever"]').fill("Hoogheemraadschap");
+  await page.locator('[data-form="project"]').getByRole("button", { name: "Opslaan" }).click();
+  await expect(page.locator("#toast")).toContainText("Projectgegevens opgeslagen");
+  await expect(page.locator("#project-name")).toHaveText("Van Boekel - Gemalen");
+  await expect.poll(async () => (await opgeslagenProject(page)).meta).toEqual({ naam: "Van Boekel - Gemalen", nummer: "000996", opdrachtgever: "Hoogheemraadschap" });
+});
+
 test("objectfilter: balk met objectnaam, overzichten op het object en eronder, voorstel bij nieuw, ✕ heft op", async ({ page }) => {
   const fouten = await open(page, { docs: { ...STRUCTUUR, [SAM]: BRON }, objectId: GV.id });
   await wachtOpPortaal(page);

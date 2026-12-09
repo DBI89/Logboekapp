@@ -95,6 +95,11 @@ describe("project uit de portaalstructuur", () => {
     ]);
     expect(p.registraties).toEqual([]);
   });
+  it("bij het koppelen blijven naam en nummer staan als het portaal ze niet heeft", () => {
+    const p = P.projectUitStructuur(structuur());
+    P.koppelPortaal(p, { ...structuur(), project: { nummer: "", naam: "" } });
+    expect(p.meta).toMatchObject({ nummer: "000996", naam: "Van Boekel - Gemalen" });
+  });
   it("zonder ontwerpleider of fasen in het portaal: standaardfasen en een ontwerpleider (portaal)", async () => {
     const s = { ...structuur(), fasen: [], team: [{ id: "t1", naam: "Anna", rol: "Projectleider" }] };
     const p = P.projectUitStructuur(s);
@@ -255,6 +260,18 @@ describe("laden uit het portaal", () => {
     expect(start.project.registraties.map((r) => r.titel)).toEqual(["Eigen issue"]);
     expect(m.object(start.project, "SO")?.actief).toBe(true);
   });
+  it("samenvatting ontbreekt bij het laden: samenvattingOnbekend; aanwezig: niet", async () => {
+    expect((await P.laadUitPortaal(await verbind())).samenvattingOnbekend).toBe(true);
+    zetPortaal({ [SPAD]: structuur(), [SAM]: BRON });
+    expect((await P.laadUitPortaal(await verbind())).samenvattingOnbekend).toBe(false);
+  });
+  it("een appstaat zonder registraties (eerdere overname mislukt): de overname uit de samenvatting gebeurt alsnog", async () => {
+    const leeg = P.projectUitStructuur(structuur());
+    zetPortaal({ [SPAD]: structuur(), [SAM]: BRON, ...staatDoc(m.schrijfProject(leeg)) });
+    const start = await P.laadUitPortaal(await verbind());
+    expect(start.fout).toBeNull();
+    expect(start.project.registraties.length).toBe(5);
+  });
   it("een appstaat van de oude browserversie (alleen de samenvatting) wordt opgebouwd uit structuur en samenvatting", async () => {
     zetPortaal({ [SPAD]: structuur(), ...staatDoc(JSON.stringify(BRON)) });
     const start = await P.laadUitPortaal(await verbind());
@@ -310,7 +327,7 @@ describe("bewaarder", () => {
     const start = await P.laadUitPortaal(portaal);
     let p: m.Project = start.project;
     const statussen: string[] = [];
-    const b = P.maakBewaarder({ portaal, project: () => p, portaalHeeftRegistraties: start.portaalHeeftRegistraties, wacht: 1000, opStatus: (s) => statussen.push(s.tekst) });
+    const b = P.maakBewaarder({ portaal, project: () => p, portaalHeeftRegistraties: start.portaalHeeftRegistraties, samenvattingOnbekend: start.samenvattingOnbekend, wacht: 1000, opStatus: (s) => statussen.push(s.tekst) });
     return { portaal, b, statussen, zet: (q: m.Project) => (p = q), p: () => p };
   }
   it("bewaart appstaat (het projectbestand) en samenvatting", async () => {
@@ -345,10 +362,39 @@ describe("bewaarder", () => {
     expect(await opgeslagenProject(portaal)).not.toBeNull();
     expect(b.status().tekst).toMatch(/samenvatting.*niet bijgewerkt/);
   });
-  it("een lege samenvatting mag als het portaal ook geen registraties had", async () => {
-    const { b } = await opzet();
+  it("een lege samenvatting mag als het portaal een lege samenvatting had", async () => {
+    const { b } = await opzet({ [SPAD]: structuur(), [SAM]: { app: "logboek", bijgewerkt: "x", registraties: [] } });
     await b.nu();
     expect(sam()).toMatchObject({ app: "logboek", registraties: [] });
+    expect(sam().bijgewerkt).not.toBe("x");
+  });
+  it("samenvatting bij de start niet gelezen (ontbreekt of mislukt) en 0 registraties: de start schrijft niets", async () => {
+    const { portaal, b } = await opzet();
+    expect(await b.naStart()).toBe(true);
+    expect(sam()).toBeNull();
+    expect(await portaal.laadAppStaat()).toBeNull();
+    expect(b.openstaand()).toBe(false);
+  });
+  it("samenvatting bij de start niet gelezen: geen lege samenvatting, ook niet na een andere wijziging", async () => {
+    const { portaal, b, p } = await opzet();
+    m.meld(p(), P.ontwerpleider(p()), { titel: "Hekwerk", omschrijving: "x", objecten: [] });
+    expect(await b.nu()).toBe(true);
+    expect(sam()).toBeNull();
+    expect((await opgeslagenProject(portaal))!.meldingen.length).toBe(1);
+  });
+  it("samenvatting bij de start niet gelezen: een echte registratie schrijft appstaat en samenvatting", async () => {
+    const { portaal, b, p } = await opzet();
+    await b.naStart();
+    m.maakDirect(p(), P.ontwerpleider(p()), { type: "issue", titel: "Eerste", objecten: [] });
+    expect(await b.nu()).toBe(true);
+    expect(sam().registraties.map((r: { titel: string }) => r.titel)).toEqual(["Eerste"]);
+    expect((await opgeslagenProject(portaal))!.registraties.length).toBe(1);
+  });
+  it("met registraties schrijft ook de start (Ruling 14)", async () => {
+    const { portaal, b } = await opzet({ [SPAD]: structuur(), [SAM]: BRON });
+    expect(await b.naStart()).toBe(true);
+    expect(sam().registraties.length).toBe(5);
+    expect((await opgeslagenProject(portaal))!.registraties.length).toBe(5);
   });
   it("mislukt het maken van de samenvatting, dan toch de appstaat, met een melding", async () => {
     const { portaal, b, p } = await opzet();

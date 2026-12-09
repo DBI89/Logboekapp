@@ -153,8 +153,9 @@ function projectScherm() {
     <div class="stack">
       <div class="card pad"><div class="label">Projectgegevens</div>
         <form data-form="project" class="pj-form">
-          <label>Projectnaam<input name="naam" value="${h(p.meta.naam)}"${ol ? "" : " disabled"}></label>
-          <label>Projectnummer<input name="nummer" value="${h(p.meta.nummer)}"${ol ? "" : " disabled"}></label>
+          <label>Projectnaam<input name="naam" value="${h(p.meta.naam)}"${ol && !S.portaalModus ? "" : " disabled"}></label>
+          <label>Projectnummer<input name="nummer" value="${h(p.meta.nummer)}"${ol && !S.portaalModus ? "" : " disabled"}></label>
+          ${S.portaalModus ? '<p class="hint">Projectnaam en -nummer worden beheerd in het Projectportaal.</p>' : ""}
           <label>Opdrachtgever<input name="opdrachtgever" value="${h(p.meta.opdrachtgever ?? "")}"${ol ? "" : " disabled"}></label>
           <label>Signaal inbox na (werkdagen)<input type="number" min="1" name="drempel" value="${p.inboxDrempel}"${ol ? "" : " disabled"}></label>
           ${ol ? '<div><button class="btn sm primary">Opslaan</button></div>' : ""}
@@ -794,6 +795,7 @@ async function startPortaal() {
       portaal,
       project: () => S.p,
       portaalHeeftRegistraties: start.portaalHeeftRegistraties,
+      samenvattingOnbekend: start.samenvattingOnbekend,
       opStatus: (st) => {
         if (st.tekst.startsWith("Opgeslagen in het portaal")) {
           S.opgeslagenOp = new Date();
@@ -810,7 +812,7 @@ async function startPortaal() {
   naLaden();
   if (start.meldingen.length) toast(start.meldingen.join(" "), start.meldingen.length > 1);
   // Eén keer bewaren na de start (Ruling 14): appstaat en een actuele samenvatting staan dan in het portaal.
-  await PT.bewaarder?.nu();
+  await PT.bewaarder?.naStart();
 }
 
 async function terugNaarPortaal(knop: HTMLButtonElement) {
@@ -996,7 +998,14 @@ const FORMULIEREN: Record<string, (form: HTMLFormElement, fd: FormData) => void>
   snel: (_f, fd) => void snelMelden(String(fd.get("t") ?? "")),
   project: (_f, fd) =>
     doe(
-      (q) => m.wijzigProjectgegevens(q, S.ik, { naam: String(fd.get("naam")), nummer: String(fd.get("nummer")), opdrachtgever: String(fd.get("opdrachtgever")), inboxDrempel: Number(fd.get("drempel")) }),
+      (q) =>
+        m.wijzigProjectgegevens(q, S.ik, {
+          // In het portaal zijn naam en nummer uitgeschakeld (niet in het formulier): dan niet wijzigen.
+          ...(fd.has("naam") ? { naam: String(fd.get("naam")) } : {}),
+          ...(fd.has("nummer") ? { nummer: String(fd.get("nummer")) } : {}),
+          opdrachtgever: String(fd.get("opdrachtgever")),
+          inboxDrempel: Number(fd.get("drempel")),
+        }),
       "Projectgegevens opgeslagen",
     ),
   teamlid: (_f, fd) => doe((q) => m.voegToeAanTeam(q, S.ik, { naam: String(fd.get("naam")), rol: fd.get("rol") as m.Rol }), "Teamlid toegevoegd"),

@@ -44,7 +44,8 @@ export const ontwerpleider = (p: m.Project) => p.team.find((t) => t.rol === "ont
 export function koppelPortaal(p: m.Project, s: Projectstructuur) {
   const naam = tekst(s.project?.naam).trim();
   if (naam) p.meta.naam = naam;
-  p.meta.nummer = tekst(s.project?.nummer).trim();
+  const nummer = tekst(s.project?.nummer).trim();
+  if (nummer) p.meta.nummer = nummer;
   const og = tekst(s.project?.opdrachtgever).trim();
   if (og && !p.meta.opdrachtgever) p.meta.opdrachtgever = og;
   for (const f of (s.fasen ?? []).map((x) => tekst(x).trim()).filter(Boolean)) if (!p.fasen.includes(f)) p.fasen.push(f);
@@ -240,6 +241,12 @@ export type Opstart = {
   meldingen: string[];
   /** Heeft de samenvatting in het portaal registraties? Dan nooit een lege samenvatting eroverheen. */
   portaalHeeftRegistraties: boolean;
+  /**
+   * De samenvatting kon bij de start niet gelezen worden (ontbreekt, of lezen mislukte: de client maakt daar geen
+   * verschil tussen). Er kan dan een echte samenvatting staan: niet leeg overschrijven en bij 0 registraties de start
+   * niets laten schrijven, zodat de overname bij een volgende start nog kan.
+   */
+  samenvattingOnbekend: boolean;
 };
 
 const foutTekst = (e: unknown) => (e as Error)?.message || String(e);
@@ -275,9 +282,8 @@ export async function laadUitPortaal(portaal: Portaal): Promise<Opstart> {
     } catch {
       /* alleen lezen: objecten zijn bijzaak */
     }
-    return { project: p, alleenLezen: true, fout: foutTekst(e), meldingen, portaalHeeftRegistraties: !!portaalSam?.registraties.length };
+    return { project: p, alleenLezen: true, fout: foutTekst(e), meldingen, portaalHeeftRegistraties: !!portaalSam?.registraties.length, samenvattingOnbekend: !portaalSam };
   }
-  const nieuw = !project;
   const p = project ?? projectUitStructuur(s);
   koppelPortaal(p, s);
   try {
@@ -285,12 +291,13 @@ export async function laadUitPortaal(portaal: Portaal): Promise<Opstart> {
   } catch (e) {
     meldingen.push(foutTekst(e));
   }
-  if (nieuw && bron) {
+  // Eenmalig: alleen in een project zonder registraties (nieuw, of een eerdere overname leverde niets op).
+  if (bron && !p.registraties.length) {
     const uit = registratiesUitSamenvatting(p, bron, s);
     if (uit.aantal) meldingen.unshift(`${uit.aantal} registratie${uit.aantal === 1 ? "" : "s"} overgenomen uit het portaal.`);
     meldingen.push(...uit.meldingen);
   }
-  return { project: p, alleenLezen: false, fout: null, meldingen, portaalHeeftRegistraties: !!portaalSam?.registraties.length };
+  return { project: p, alleenLezen: false, fout: null, meldingen, portaalHeeftRegistraties: !!portaalSam?.registraties.length, samenvattingOnbekend: !portaalSam };
 }
 
 // ---------- Objectfilter ----------
@@ -320,8 +327,13 @@ export type BewaarStatus = { tekst: string; fout: boolean };
 export type Bewaarder = {
   /** Na een wijziging: bewaren met debounce (1 s). */
   plan(): void;
-  /** Direct bewaren (na de start, vóór terug naar het portaal). True als de appstaat in het portaal staat. */
+  /** Direct bewaren (vóór terug naar het portaal). True als de appstaat in het portaal staat. */
   nu(): Promise<boolean>;
+  /**
+   * Eén keer bewaren na de start (Ruling 14). Was de samenvatting bij de start niet te lezen en heeft het project
+   * geen registraties, dan wordt niets geschreven (geen appstaat, geen samenvatting); dan schrijft pas een wijziging.
+   */
+  naStart(): Promise<boolean>;
   status(): BewaarStatus;
   /** Een wijziging die nog niet in het portaal staat? */
   openstaand(): boolean;
@@ -330,17 +342,20 @@ export type Bewaarder = {
 /**
  * Bewaart appstaat (het projectbestand) en samenvatting in het portaal, één opslag tegelijk, altijd de actuele stand.
  * - Lukt de samenvatting niet, dan toch de appstaat, met een melding.
- * - Nooit een lege samenvatting over een niet-lege heen (de samenvatting blijft dan staan; de appstaat wel bewaard).
+ * - Nooit een lege samenvatting over een niet-lege (of niet gelezen) heen; de samenvatting blijft dan staan, de
+ *   appstaat wordt wel bewaard.
  */
 export function maakBewaarder(o: {
   portaal: Pick<Portaal, "bewaarAppStaat" | "bewaarSamenvatting" | "structuur">;
   project: () => m.Project | null;
   portaalHeeftRegistraties: boolean;
+  samenvattingOnbekend?: boolean;
   wacht?: number;
   nu?: () => Date;
   opStatus?: (s: BewaarStatus) => void;
 }): Bewaarder {
-  let nietLeeg = o.portaalHeeftRegistraties;
+  // Samenvatting onbekend: er kan een echte staan, dus pas leeg schrijven nadat deze app zelf iets schreef.
+  let nietLeeg = o.portaalHeeftRegistraties || !!o.samenvattingOnbekend;
   let status: BewaarStatus = { tekst: "", fout: false };
   let openstaand = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -387,6 +402,11 @@ export function maakBewaarder(o: {
       timer = setTimeout(() => void inRij(), o.wacht ?? 1000);
     },
     nu() {
+      clearTimeout(timer);
+      return inRij();
+    },
+    naStart() {
+      if (o.samenvattingOnbekend && !o.project()?.registraties.length) return Promise.resolve(true);
       clearTimeout(timer);
       return inRij();
     },
