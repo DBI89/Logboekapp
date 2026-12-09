@@ -250,7 +250,7 @@ function inboxScherm() {
       };
     });
   const open = S.open.inbox && p.meldingen.find((x) => x.id === S.open.inbox);
-  return `<div class="page-head"><div><h1>Inbox</h1><div class="sub">Iedereen meldt hier wat opvalt. De ontwerpleider of coördinator zet een melding om naar een registratie, voegt hem samen of laat hem vervallen.</div></div>
+  return `<div class="page-head"><div><h1>Inbox</h1><div class="sub">Iedereen meldt hier wat opvalt. De ontwerpleider, ontwerpmanager of coördinator zet een melding om naar een registratie, voegt hem samen of laat hem vervallen.</div></div>
     <div class="seg"><button class="${S.inboxAlle ? "" : "on"}" data-act="inbox-alle" data-alle="">Nieuw</button><button class="${S.inboxAlle ? "on" : ""}" data-act="inbox-alle" data-alle="1">Alle meldingen</button></div></div>
     <form class="card snel" data-form="snel"><input name="t" placeholder="Snel melden: wat zie je? Gebruik #code of #woord voor het object, bijv. 'Sparing ontbreekt #VN-SP-1'" autocomplete="off"><button class="btn primary">Melden</button><button type="button" class="btn" data-act="nieuwe-melding">Uitgebreid…</button></form>
     ${tabel(
@@ -287,7 +287,7 @@ function meldingPaneel(x: m.Melding, beoordelaar: boolean) {
         ? `<div class="melding voorstel"><b>Voorstel (op trefwoorden):</b> ${h(TYPE_LABEL[v.type])}${v.objecten.length ? ` · objecten ${h(v.objecten.join(", "))}` : ""}${v.dubbel.length ? ` · lijkt op ${h(v.dubbel.join(", "))}` : ""}</div>
       <div class="row-inline"><button class="btn primary" data-act="omzetten" data-id="${h(x.id)}">Omzetten…</button><button class="btn" data-act="samenvoegen" data-id="${h(x.id)}">Samenvoegen met registratie…</button><button class="btn danger" data-act="melding-vervallen" data-id="${h(x.id)}">Laten vervallen…</button></div>`
         : x.status === "nieuw"
-          ? '<p class="hint">De ontwerpleider of coördinator beoordeelt deze melding.</p>'
+          ? '<p class="hint">De ontwerpleider, ontwerpmanager of coördinator beoordeelt deze melding.</p>'
           : ""
     }`;
 }
@@ -563,7 +563,7 @@ const IMP = {
 
 function openImport() {
   const p = S.p!;
-  if (!m.isOntwerpleider(p, S.ik)) return toast("Alleen de ontwerpleider mag importeren", true);
+  if (!m.isOntwerpleider(p, S.ik)) return toast("Alleen de ontwerpleider of ontwerpmanager mag importeren", true);
   if (S.alleenLezen) return toast("Alleen lezen: importeren is uitgeschakeld.", true);
   Object.assign(IMP, { fase: p.actieveFase, bestand: "", objecten: null, documenten: null, fouten: [] });
   if (S.portaalModus) IMP.soort = "documenten"; // objecten komen uit het portaal

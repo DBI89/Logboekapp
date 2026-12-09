@@ -16,7 +16,7 @@ describe("project en team", () => {
   });
   it("alleen de ontwerpleider beheert het team", () => {
     const { p, tl } = basis();
-    expect(() => m.voegToeAanTeam(p, tl, { naam: "x", rol: "teamlid" })).toThrow("Alleen de ontwerpleider");
+    expect(() => m.voegToeAanTeam(p, tl, { naam: "x", rol: "teamlid" })).toThrow("Alleen de ontwerpleider of ontwerpmanager");
   });
 });
 
@@ -31,7 +31,7 @@ describe("meldingen", () => {
     const { p, tl, oc } = basis();
     const mel = m.meld(p, tl, { titel: "Kabels", omschrijving: "x", objecten: ["VN-OV-12"] });
     expect(mel.nummer).toBe("M-0001");
-    expect(() => m.zetOm(p, tl, mel.id, [{ type: "issue" }])).toThrow("Alleen ontwerpleider of ontwerpcoördinator");
+    expect(() => m.zetOm(p, tl, mel.id, [{ type: "issue" }])).toThrow("Alleen ontwerpleider, ontwerpmanager of ontwerpcoördinator");
     expect(() => doe(p, (k) => m.zetOm(k, oc, mel.id, [{ type: "issue" }, { type: "raakvlak" }]))).toThrow("Kies minstens twee objecten");
     expect(p.registraties).toEqual([]);
     expect(p.meldingen[0].status).toBe("nieuw");
@@ -67,7 +67,7 @@ describe("registraties en objecten", () => {
   });
   it("teamleden maken geen registratie direct", () => {
     const { p, tl } = basis();
-    expect(() => m.maakDirect(p, tl, { type: "issue", titel: "x", objecten: [] })).toThrow("Alleen ontwerpleider of ontwerpcoördinator");
+    expect(() => m.maakDirect(p, tl, { type: "issue", titel: "x", objecten: [] })).toThrow("Alleen ontwerpleider, ontwerpmanager of ontwerpcoördinator");
   });
 });
 
@@ -90,7 +90,7 @@ describe("workflow", () => {
     expect(reg(p, id)).toMatchObject({ status: "goedgekeurd", goedgekeurd: { door: ol, onderDelegatie: false } });
     expect(() => m.werkBij(p, ol, id, { titel: "y" })).toThrow("bevroren");
     m.werkBij(p, ol, id, { titel: "Dekking landhoofd" }, { correctie: true });
-    expect(() => m.werkBij(p, tl, id, { titel: "z" }, { correctie: true })).toThrow("Alleen de ontwerpleider");
+    expect(() => m.werkBij(p, tl, id, { titel: "z" }, { correctie: true })).toThrow("Alleen de ontwerpleider of ontwerpmanager");
     expect(reg(p, id).historie.map((h) => h.actie)).toEqual(["aangemaakt", "bijgewerkt", "aangeboden", "goedgekeurd", "tekstcorrectie"]);
   });
   it("aanbieden vraagt verplichte velden; opsteller keurt niet zelf goed; delegatie", () => {
@@ -104,7 +104,7 @@ describe("workflow", () => {
     m.delegeer(p, ol, oc, true);
     m.voerOvergangUit(p, oc, r.id, "goedkeuren");
     expect(reg(p, r.id).goedgekeurd?.onderDelegatie).toBe(true);
-    expect(() => m.delegeer(p, tl, oc, false)).toThrow("Alleen de ontwerpleider");
+    expect(() => m.delegeer(p, tl, oc, false)).toThrow("Alleen de ontwerpleider of ontwerpmanager");
   });
   it("issue: voortgang, bevriezen bij in behandeling, opgelost vraagt oplossing", () => {
     const { p, oc, tl } = basis();
@@ -173,11 +173,11 @@ describe("import en herkoppelen", () => {
     const i = m.maakDirect(p, oc, { type: "issue", titel: "Fundering", objecten: ["VN-SP-3", "VN-SP-1"] });
     const diff = m.vergelijkObjecten(p, parseObjectCsv(DO_CSV).regels);
     expect(diff.verdwenen).toEqual([{ code: "VN-SP-3", naam: "Steunpunt as-3", koppelingen: 1 }]);
-    expect(() => m.importeerObjecten(p, tl, "DO", "do", parseObjectCsv(DO_CSV).regels)).toThrow("Alleen de ontwerpleider");
+    expect(() => m.importeerObjecten(p, tl, "DO", "do", parseObjectCsv(DO_CSV).regels)).toThrow("Alleen de ontwerpleider of ontwerpmanager");
     expect(m.importeerObjecten(p, ol, "DO", "do", parseObjectCsv(DO_CSV).regels).teHerkoppelen).toBe(1);
     const lijst = m.teHerkoppelen(p);
     expect(lijst).toEqual([expect.objectContaining({ registratie: i.id, code: "VN-SP-3", voorstellen: ["VN-SP-3A", "VN-SP-3B"] })]);
-    expect(() => m.herkoppel(p, tl, i.id, lijst[0].index, "VN-SP-3A")).toThrow("Alleen ontwerpleider of ontwerpcoördinator");
+    expect(() => m.herkoppel(p, tl, i.id, lijst[0].index, "VN-SP-3A")).toThrow("Alleen ontwerpleider, ontwerpmanager of ontwerpcoördinator");
     m.herkoppel(p, ol, i.id, lijst[0].index, "VN-SP-3A");
     expect(m.teHerkoppelen(p)).toEqual([]);
     expect(reg(p, i.id).koppelingen.map((k) => k.soort === "exemplaar" && k.object)).toEqual(["VN-SP-3A", "VN-SP-1"]);
@@ -252,7 +252,7 @@ describe("voorbeeldproject", () => {
 describe("projectgegevens", () => {
   it("alleen de ontwerpleider wijzigt naam, nummer en inbox-termijn", () => {
     const { p, ol, tl } = basis();
-    expect(() => m.wijzigProjectgegevens(p, tl, { naam: "x" })).toThrow("Alleen de ontwerpleider");
+    expect(() => m.wijzigProjectgegevens(p, tl, { naam: "x" })).toThrow("Alleen de ontwerpleider of ontwerpmanager");
     expect(() => m.wijzigProjectgegevens(p, ol, { naam: " " })).toThrow("Projectnaam is verplicht");
     m.wijzigProjectgegevens(p, ol, { naam: "Viaduct Zuid", nummer: "P-2", opdrachtgever: "RWS", inboxDrempel: 3 });
     expect(p.meta).toEqual({ naam: "Viaduct Zuid", nummer: "P-2", opdrachtgever: "RWS" });

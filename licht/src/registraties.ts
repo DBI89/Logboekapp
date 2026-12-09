@@ -294,7 +294,7 @@ function kantenBlok(r: m.Registratie) {
         return `<tr><td><span class="mono">${h(k.object)}</span><br><small>${h(o?.naam ?? "")}${o?.extern ? ` · extern (${h(o.eigenaarOrganisatie ?? "")})` : ""}</small></td><td>${h(k.verantwoordelijke ? m.naamVan(p, k.verantwoordelijke) : "– (geen eigenaar)")}</td><td>${afg}</td><td>${verw}</td></tr>`;
       })
       .join("")}</tbody></table>
-    <p class="hint">Elke kant stemt af en verwerkt. Daarna geeft de ontwerpleider het eindoordeel via het statusmenu.</p></div>`;
+    <p class="hint">Elke kant stemt af en verwerkt. Daarna geeft de ontwerpleider of ontwerpmanager het eindoordeel via het statusmenu.</p></div>`;
 }
 
 function koppelingenBlok(r: m.Registratie, bewerk: boolean) {

@@ -39,7 +39,7 @@ describe("rol ontwerpmanager", () => {
     const { p, ol, om } = metManager();
     m.wijzigRol(p, om, ol, "teamlid");
     expect(m.rolVan(p, ol)).toBe("teamlid");
-    expect(() => m.wijzigRol(p, om, om, "teamlid")).toThrow("minstens één ontwerpleider");
+    expect(() => m.wijzigRol(p, om, om, "teamlid")).toThrow("minstens één ontwerpleider of ontwerpmanager");
   });
 });
 
