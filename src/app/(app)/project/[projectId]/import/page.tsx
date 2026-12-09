@@ -10,6 +10,7 @@ import { leesCsv } from "@/seed/demo";
 import { ImportScherm } from "@/components/ImportScherm";
 import { DocumentImport } from "@/components/DocumentImport";
 import { DOCUMENTEN_CSV } from "@/seed/data/documenten";
+import { isPortaalModus } from "@/lib/portaalFilter";
 
 export default async function Import({ params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await params;
@@ -20,7 +21,7 @@ export default async function Import({ params }: { params: Promise<{ projectId: 
   return (
     <div className="space-y-5">
       <header>
-        <h1 className="text-2xl font-semibold">Structuur import</h1>
+        <h1 className="text-2xl font-semibold">{isPortaalModus() ? "Herkoppelen en documenten" : "Structuur import"}</h1>
         <p className="mt-1 text-sm text-grijs">De objectstructuur (OTL, per fase dieper) en de documentenlijst. Beide imports matchen op code of nummer.</p>
       </header>
       <ImportScherm
@@ -33,6 +34,7 @@ export default async function Import({ params }: { params: Promise<{ projectId: 
         herkoppelen={await teHerkoppelen(db, projectId)}
         dieper={await dieperVoorstellen(db, projectId)}
         objecten={plat(await objectBoom(db, projectId))}
+        uitPortaal={isPortaalModus()}
       />
       {(await isOntwerpleider(db, actor)) && <DocumentImport projectId={projectId} voorbeeld={DOCUMENTEN_CSV} />}
     </div>

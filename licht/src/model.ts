@@ -10,8 +10,14 @@ import { tekstHash } from "@/domain/hash";
 import { STATUS_LABEL } from "@/domain/labels";
 
 export type RegistratieType = "issue" | "afwijking" | "wijziging" | "ontwerpkeuze" | "raakvlak";
-export type Rol = "teamlid" | "ontwerpcoordinator" | "ontwerpleider";
-export type Persoon = { id: string; naam: string; rol: Rol };
+export type Rol = "teamlid" | "ontwerpcoordinator" | "ontwerpleider" | "ontwerpmanager";
+/** Bevoegdheid uit Projectorganisatie (portaal); '' is geen bevoegdheid (bijv. opdrachtgever of externe partij). */
+export type Bevoegdheid = "" | Rol;
+/**
+ * Teamlid. `bevoegdheid` en `actief` komen alleen uit het portaal: zonder `bevoegdheid` (lokaal team of oude
+ * portaalstructuur) telt alleen de rol; `actief: false` is een lid dat niet meer (actief) in het portaal staat.
+ */
+export type Persoon = { id: string; naam: string; rol: Rol; bevoegdheid?: Bevoegdheid; actief?: boolean };
 export type Obj = {
   code: string;
   naam: string;
@@ -145,19 +151,30 @@ export function leesProject(tekst: string): Project {
 export const persoon = (p: Project, id: string | null | undefined) => p.team.find((t) => t.id === id);
 export const naamVan = (p: Project, id: string | null | undefined) => persoon(p, id)?.naam ?? "–";
 export const rolVan = (p: Project, wie: string): Rol | null => persoon(p, wie)?.rol ?? null;
-export const isOntwerpleider = (p: Project, wie: string) => rolVan(p, wie) === "ontwerpleider";
-export const magBeoordelen = (p: Project, wie: string) => ["ontwerpleider", "ontwerpcoordinator"].includes(rolVan(p, wie) ?? "");
+export const ROL_LABEL: Record<Rol, string> = { teamlid: "Teamlid", ontwerpcoordinator: "Ontwerpcoördinator", ontwerpleider: "Ontwerpleider", ontwerpmanager: "Ontwerpmanager" };
+/** Ontwerpleider en ontwerpmanager: de ontwerpmanager heeft overal minstens de rechten van een ontwerpleider. */
+export const isLeiding = (rol: Rol | null | undefined) => rol === "ontwerpleider" || rol === "ontwerpmanager";
+export const isOntwerpleider = (p: Project, wie: string) => isLeiding(rolVan(p, wie));
+export const magBeoordelen = (p: Project, wie: string) => isLeiding(rolVan(p, wie)) || rolVan(p, wie) === "ontwerpcoordinator";
+/** Kan als "Ik ben" gekozen worden: actief en met een bevoegdheid (lokaal team: altijd). */
+export const kanKiezen = (t: Persoon) => t.actief !== false && t.bevoegdheid !== "";
+export const kiesbaar = (p: Project) => p.team.filter(kanKiezen);
+export const magKiezen = (p: Project, id: string | null | undefined) => {
+  const t = persoon(p, id);
+  return !!t && kanKiezen(t);
+};
+export const bevoegdheidLabel = (t: Persoon) => (t.bevoegdheid === "" ? "Geen bevoegdheid" : ROL_LABEL[t.rol]);
 
 function lid(p: Project, wie: string) {
   if (!rolVan(p, wie)) throw new Fout("Je staat niet in het projectteam.");
 }
 function alleenOL(p: Project, wie: string, wat: string) {
-  if (!isOntwerpleider(p, wie)) throw new Fout(`Alleen de ontwerpleider ${wat}`);
+  if (!isOntwerpleider(p, wie)) throw new Fout(`Alleen de ontwerpleider of ontwerpmanager ${wat}`);
 }
 
 export function magGoedkeuren(p: Project, wie: string, r: Registratie): { ok: true } | { ok: false; reden: string } {
   const rol = rolVan(p, wie);
-  if (rol !== "ontwerpleider" && rol !== "ontwerpcoordinator") return { ok: false, reden: "Geen bevoegdheid" };
+  if (!isLeiding(rol) && rol !== "ontwerpcoordinator") return { ok: false, reden: "Geen bevoegdheid" };
   if (r.door === wie) return { ok: false, reden: "Opsteller mag niet zelf goedkeuren" };
   if (rol === "ontwerpcoordinator" && !p.delegaties.includes(wie)) return { ok: false, reden: "Geen delegatie" };
   return { ok: true };
@@ -175,8 +192,8 @@ export function wijzigRol(p: Project, wie: string, id: string, rol: Rol) {
   alleenOL(p, wie, "beheert het team");
   const t = persoon(p, id);
   if (!t) throw new Fout("Teamlid bestaat niet");
-  if (t.rol === "ontwerpleider" && rol !== "ontwerpleider" && p.team.filter((x) => x.rol === "ontwerpleider").length === 1)
-    throw new Fout("Er moet minstens één ontwerpleider blijven");
+  if (isLeiding(t.rol) && !isLeiding(rol) && !p.team.some((x) => x.id !== id && isLeiding(x.rol) && x.actief !== false))
+    throw new Fout("Er moet minstens één ontwerpleider of ontwerpmanager blijven");
   t.rol = rol;
   if (rol !== "ontwerpcoordinator") p.delegaties = p.delegaties.filter((d) => d !== id);
 }
@@ -332,7 +349,7 @@ export function teHerkoppelen(p: Project) {
 }
 
 export function herkoppel(p: Project, wie: string, registratieId: string, index: number, code: string) {
-  if (!magBeoordelen(p, wie)) throw new Fout("Alleen ontwerpleider of ontwerpcoördinator mag herkoppelen");
+  if (!magBeoordelen(p, wie)) throw new Fout("Alleen ontwerpleider, ontwerpmanager of ontwerpcoördinator mag herkoppelen");
   const r = haal(p, registratieId);
   const k = r.koppelingen[index];
   if (!k) throw new Fout("Koppeling bestaat niet");
@@ -414,7 +431,7 @@ export function meld(
 }
 
 function haalMelding(p: Project, wie: string, id: string) {
-  if (!magBeoordelen(p, wie)) throw new Fout("Alleen ontwerpleider of ontwerpcoördinator mag meldingen beoordelen");
+  if (!magBeoordelen(p, wie)) throw new Fout("Alleen ontwerpleider, ontwerpmanager of ontwerpcoördinator mag meldingen beoordelen");
   const m = p.meldingen.find((x) => x.id === id);
   if (!m) throw new Fout("Melding bestaat niet");
   if (m.status !== "nieuw") throw new Fout("Melding is al beoordeeld");
@@ -499,7 +516,17 @@ export const haal = (p: Project, id: string) => {
 };
 export const opNummer = (p: Project, nummer: string) => p.registraties.find((x) => x.nummer === nummer);
 
-const BEGIN: Record<RegistratieType, string> = { issue: "open", afwijking: "concept", wijziging: "concept", ontwerpkeuze: "concept", raakvlak: "concept" };
+export const BEGIN: Record<RegistratieType, string> = { issue: "open", afwijking: "concept", wijziging: "concept", ontwerpkeuze: "concept", raakvlak: "concept" };
+
+/** De statussen die de workflow per type kent (zoals src/lib/soorten.ts van de volledige app); de eerste is de beginstatus. */
+const GOEDKEURING = ["concept", "ter_goedkeuring", "goedgekeurd", "afgewezen", "verwerkt", "vervangen"];
+export const STATUSSEN: Record<RegistratieType, string[]> = {
+  issue: ["open", "in_behandeling", "opgelost", "vervallen"],
+  afwijking: GOEDKEURING,
+  wijziging: GOEDKEURING,
+  ontwerpkeuze: GOEDKEURING,
+  raakvlak: ["concept", "afgestemd", "verwerkt", "vastgesteld", "vervangen"],
+};
 
 export function maakRegistratie(
   p: Project,
@@ -545,9 +572,9 @@ export function maakRegistratie(
   return r;
 }
 
-/** Ontwerpleider en coördinator starten direct vanuit een overzicht; teamleden melden via de inbox. */
+/** Ontwerpleider, ontwerpmanager en coördinator starten direct vanuit een overzicht; teamleden melden via de inbox. */
 export function maakDirect(p: Project, wie: string, invoer: { type: RegistratieType; titel: string; objecten: string[] }) {
-  if (!magBeoordelen(p, wie)) throw new Fout("Alleen ontwerpleider of ontwerpcoördinator maakt direct een registratie");
+  if (!magBeoordelen(p, wie)) throw new Fout("Alleen ontwerpleider, ontwerpmanager of ontwerpcoördinator maakt direct een registratie");
   const r = maakRegistratie(p, wie, invoer);
   return { id: r.id, nummer: r.nummer };
 }
@@ -572,7 +599,7 @@ export function werkBij(
   lid(p, wie);
   const r = haal(p, id);
   if (opties.correctie) {
-    if (!isOntwerpleider(p, wie)) throw new Fout("Alleen de ontwerpleider mag een tekstcorrectie doen");
+    if (!isOntwerpleider(p, wie)) throw new Fout("Alleen de ontwerpleider of ontwerpmanager mag een tekstcorrectie doen");
     if (!magCorrigeren(p, wie, r)) throw new Fout("Tekstcorrectie alleen op een vastgelegde registratie");
     if (patch.koppelingen) throw new Fout("Koppelingen wijzig je niet met een tekstcorrectie");
   } else if (!bewerkbaar(r)) {
@@ -828,7 +855,7 @@ export function kantAfgestemd(p: Project, wie: string, id: string, index: number
   const r = haal(p, id);
   const kant = r.kanten[index];
   if (!kant) throw new Fout("Kant bestaat niet");
-  if (kant.verantwoordelijke !== wie && !isOntwerpleider(p, wie)) throw new Fout("Alleen de verantwoordelijke van deze kant of de ontwerpleider");
+  if (kant.verantwoordelijke !== wie && !isOntwerpleider(p, wie)) throw new Fout("Alleen de verantwoordelijke van deze kant, de ontwerpleider of de ontwerpmanager");
   if (r.status !== "concept") throw new Fout("Afstemmen kan alleen bij een concept-afspraak");
   if (object(p, kant.object)?.extern && !bron?.trim()) throw new Fout("Leg de bron van het akkoord van de externe partij vast");
   kant.afgestemdOp = nu();
@@ -844,7 +871,7 @@ export function kantVerwerkt(p: Project, wie: string, id: string, index: number)
   const r = haal(p, id);
   const kant = r.kanten[index];
   if (!kant) throw new Fout("Kant bestaat niet");
-  if (kant.verantwoordelijke !== wie && !isOntwerpleider(p, wie)) throw new Fout("Alleen de verantwoordelijke van deze kant of de ontwerpleider");
+  if (kant.verantwoordelijke !== wie && !isOntwerpleider(p, wie)) throw new Fout("Alleen de verantwoordelijke van deze kant, de ontwerpleider of de ontwerpmanager");
   if (r.status !== "afgestemd") throw new Fout("Eerst afstemmen, dan verwerken");
   kant.verwerktOp = nu();
   log(r, wie, "kant verwerkt", kant.object);

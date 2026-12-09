@@ -8,6 +8,7 @@ import { STATUS_LABEL, TYPE_LABEL } from "@/domain/labels";
 import { projectLeden } from "@/lib/sessie";
 import { StatusLabel } from "@/components/StatusLabel";
 import type { RegistratieType } from "@/domain/types";
+import { binnenFilter, filterVoor } from "@/lib/portaalFilter";
 
 const TYPEN = Object.keys(TYPE_LABEL) as RegistratieType[];
 
@@ -24,6 +25,8 @@ export default async function Registraties({ params, searchParams }: { params: P
   });
   const geraakt = await geraakteObjectenVan(db, projectId, rijen.map((r) => r.id));
   const objecten = new Map((await laadObjecten(db, projectId)).map((o) => [o.id, o]));
+  const portaal = filterVoor(projectId);
+  if (portaal) rijen = rijen.filter((r) => binnenFilter(geraakt.get(r.id), portaal.objectIds));
   if (sp.object) {
     const z = sp.object.toLowerCase();
     rijen = rijen.filter((r) => [...(geraakt.get(r.id) ?? [])].some((o) => `${objecten.get(o)?.code} ${objecten.get(o)?.naam}`.toLowerCase().includes(z)));

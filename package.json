@@ -11,10 +11,12 @@
     "db:generate": "drizzle-kit generate",
     "seed": "tsx src/seed/cli.ts",
     "e2e": "playwright test --trace off",
+    "e2e:portaal": "vite build && playwright test -c playwright.portaal.config.ts --trace off",
     "build:browser": "vite build",
     "preview:browser": "vite preview --port 4173",
     "build:licht": "node licht/bouw.mjs",
-    "e2e:licht": "node licht/bouw.mjs && playwright test -c licht/playwright.config.ts --trace off"
+    "e2e:licht": "node licht/bouw.mjs && playwright test -c licht/playwright.config.ts --trace off",
+    "e2e:licht:portaal": "node licht/bouw.mjs && playwright test -c licht/playwright.config.ts --trace off portaal.spec"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",

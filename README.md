@@ -58,3 +58,13 @@ Structuur: `src/domain` bevat alle regels (rechten, workflow, import, rapport); 
 ## Browserversie (demo als link)
 
 `npm run build:browser` maakt in `.data/browser-dist` een versie die volledig in de browser draait: dezelfde schermen en domeincode, met de database (PGlite) in de browser. Vite vervangt daarbij alleen de Next-onderdelen (zie `vite.config.ts` en `browser/shims`). Gegevens blijven per kijker in de browser bewaard; de knop *Beginstand herstellen* wist ze. Bekijk lokaal met `npm run preview:browser`.
+
+## In het Projectportaal
+
+Geopend vanuit het Projectportaal (`apps/logboek/index.html` met een portaalcontext) haalt het logboek project, team en objecten uit de projectstructuur van het portaal en schrijft na elke wijziging een samenvatting (nummer, type, titel, status, datum en objecten per registratie) naar het portaal. Tests: `npm run e2e:portaal`.
+
+**Let op: de details van registraties staan alleen in deze browser.** Omschrijvingen, velden, historie, voortgang, relaties en documenten blijven in de browserdatabase (PGlite) van degene die ze vastlegt. Het portaal krijgt alleen de samenvatting. Een lege browserdatabase wordt eenmalig gevuld uit die samenvatting (alleen de velden hierboven).
+
+Zodat oude browsergegevens geen nieuwere portaalgegevens overschrijven (bijvoorbeeld na het opnieuw inlezen van een projectbundel), bewaart het logboek per project een syncmerk: een hash van de laatste samenvatting die naar het portaal geschreven of eruit overgenomen is (tabel `portaal_syncmerk` in dezelfde browserdatabase). Wijkt de samenvatting in het portaal daarvan af, dan opent het logboek alleen-lezen, schrijft het niets naar het portaal en biedt het de knop *Gegevens uit het portaal overnemen*: die vervangt de registraties van dit project in deze browser door die uit het portaal (de details hierboven gaan dan verloren) en heft alleen-lezen op.
+
+Is het portaal niet bereikbaar terwijl het logboek vanuit het portaal geopend is, dan verschijnt *Projectportaal niet bereikbaar* (met *← Portaal* en *Opnieuw proberen*) in plaats van de demo.

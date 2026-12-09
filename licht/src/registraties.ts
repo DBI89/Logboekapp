@@ -1,10 +1,11 @@
 /** De vijf overzichten (issues, afwijkingen, wijzigingen, ontwerpkeuzes, raakvlakken) met het paneel onder de tabel. */
 import * as m from "./model";
-import { STATUS_LABEL, TYPE_LABEL, ROL_LABEL, BRON_LABEL } from "@/domain/labels";
+import { STATUS_LABEL, TYPE_LABEL, BRON_LABEL } from "@/domain/labels";
 import { VELDEN, type Veld } from "@/lib/veldconfig";
 import { SOORTEN } from "@/lib/soorten";
-import { S, h, datum, datumTijd, doe, toast, vraag, bevestig, kiezer, codes, herteken, type Kol } from "./kern";
+import { S, h, datum, datumTijd, doe, toast, vraag, bevestig, kiezer, codes, herteken, filterVoorstel, type Kol } from "./kern";
 import { tabel } from "./tabel";
+import { registratieBinnenFilter } from "./portaal";
 
 const KEUZE: Record<string, Record<string, string>> = {
   prioriteit: { hoog: "Hoog", normaal: "Normaal", laag: "Laag" },
@@ -56,8 +57,9 @@ export function kolommen(type: m.RegistratieType): Kol[] {
 }
 
 export function rijen(p: m.Project, type: m.RegistratieType) {
+  const f = S.portaalFilter;
   return p.registraties
-    .filter((r) => r.type === type)
+    .filter((r) => r.type === type && (!f || registratieBinnenFilter(p, r, f.codes)))
     .sort((a, b) => a.nummer.localeCompare(b.nummer))
     .map((r) => ({
       id: r.id,
@@ -292,7 +294,7 @@ function kantenBlok(r: m.Registratie) {
         return `<tr><td><span class="mono">${h(k.object)}</span><br><small>${h(o?.naam ?? "")}${o?.extern ? ` · extern (${h(o.eigenaarOrganisatie ?? "")})` : ""}</small></td><td>${h(k.verantwoordelijke ? m.naamVan(p, k.verantwoordelijke) : "– (geen eigenaar)")}</td><td>${afg}</td><td>${verw}</td></tr>`;
       })
       .join("")}</tbody></table>
-    <p class="hint">Elke kant stemt af en verwerkt. Daarna geeft de ontwerpleider het eindoordeel via het statusmenu.</p></div>`;
+    <p class="hint">Elke kant stemt af en verwerkt. Daarna geeft de ontwerpleider of ontwerpmanager het eindoordeel via het statusmenu.</p></div>`;
 }
 
 function koppelingenBlok(r: m.Registratie, bewerk: boolean) {
@@ -406,7 +408,7 @@ export function gaNaar(id: string) {
 export async function nieuwDirect(type: m.RegistratieType) {
   const fd = await vraag(
     NIEUW[type],
-    `<label>Titel<input name="titel" autofocus></label>${kiezer("objecten", [], type === "raakvlak" ? "Objecten (minstens twee, op hetzelfde niveau)" : "Objecten")}<p class="hint">De registratie opent onder de tabel; daar vul je de overige velden in.</p>`,
+    `<label>Titel<input name="titel" autofocus></label>${kiezer("objecten", filterVoorstel(), type === "raakvlak" ? "Objecten (minstens twee, op hetzelfde niveau)" : "Objecten")}<p class="hint">De registratie opent onder de tabel; daar vul je de overige velden in.</p>`,
     { ok: "Aanmaken", controle: (f) => (String(f.get("titel")).trim() ? null : "Titel is verplicht") },
   );
   if (!fd) return;
@@ -492,4 +494,4 @@ export function koppelingWeg(id: string, index: number) {
   }, "Koppeling verwijderd");
 }
 
-export { ROL_LABEL };
+export const ROL_LABEL = m.ROL_LABEL;

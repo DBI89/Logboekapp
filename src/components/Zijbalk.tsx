@@ -3,6 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { GebruikerWissel } from "./GebruikerWissel";
+import { isPortaalModus } from "@/lib/portaalFilter";
 
 type Props = {
   projectId: string;
@@ -36,7 +37,8 @@ export function Zijbalk(p: Props) {
         { href: `${basis}/objecten`, tekst: "Objecten" },
         { href: `${basis}/documenten`, tekst: "Documenten" },
         { href: `${basis}/fasen`, tekst: "Fasen" },
-        { href: `${basis}/import`, tekst: "Structuur import" },
+        // In het portaal komt de structuur uit het portaal; de pagina blijft voor herkoppelen en documenten.
+        { href: `${basis}/import`, tekst: isPortaalModus() ? "Herkoppelen en documenten" : "Structuur import" },
       ],
     },
   ];
