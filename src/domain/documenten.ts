@@ -1,4 +1,3 @@
-import Papa from "papaparse";
 import { and, eq } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { documenten, documentObjecten, fasen } from "@/db/schema";
@@ -6,36 +5,8 @@ import { logHistorie } from "./historie";
 import { laadObjecten } from "./objecten";
 import { isOntwerpleider } from "./rechten";
 import { Fout, type Actor } from "./types";
-
-export type DocumentRegel = { nummer: string; titel: string; discipline: string; revisie: string; status: string; fase: string; objecten: string[] };
-
-export const DOCUMENT_KOLOMMEN = ["nummer", "titel", "discipline", "revisie", "status", "fase", "objecten"] as const;
-
-export function parseDocumentCsv(tekst: string): { regels: DocumentRegel[]; fouten: string[] } {
-  const res = Papa.parse<Record<string, string>>(tekst.replace(/^﻿/, "").trim(), { header: true, delimiter: ";", skipEmptyLines: true });
-  const kop = res.meta.fields ?? [];
-  if (DOCUMENT_KOLOMMEN.some((k, i) => kop[i] !== k)) return { regels: [], fouten: [`Kopregel moet zijn: ${DOCUMENT_KOLOMMEN.join(";")}`] };
-  const regels: DocumentRegel[] = [];
-  const fouten: string[] = [];
-  const gezien = new Set<string>();
-  res.data.forEach((r, i) => {
-    const regel = i + 2;
-    const nummer = (r.nummer ?? "").trim();
-    if (!nummer || !(r.titel ?? "").trim()) return void fouten.push(`Regel ${regel}: nummer en titel zijn verplicht`);
-    if (gezien.has(nummer)) return void fouten.push(`Regel ${regel}: dubbel documentnummer "${nummer}"`);
-    gezien.add(nummer);
-    regels.push({
-      nummer,
-      titel: r.titel.trim(),
-      discipline: (r.discipline ?? "").trim(),
-      revisie: (r.revisie ?? "").trim() || "0",
-      status: (r.status ?? "").trim() || "concept",
-      fase: (r.fase ?? "").trim().toUpperCase(),
-      objecten: (r.objecten ?? "").split(",").map((s) => s.trim()).filter(Boolean),
-    });
-  });
-  return { regels, fouten };
-}
+import { parseDocumentCsv, DOCUMENT_KOLOMMEN, type DocumentRegel } from "./csv";
+export { parseDocumentCsv, DOCUMENT_KOLOMMEN, type DocumentRegel };
 
 async function zetObjecten(db: Db, documentId: string, objectIds: string[]) {
   await db.delete(documentObjecten).where(eq(documentObjecten.documentId, documentId));
