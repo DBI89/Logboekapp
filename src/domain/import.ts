@@ -1,4 +1,5 @@
-import Papa from "papaparse";
+import { parseObjectCsv, KOLOMMEN, type ImportRegel } from "./csv";
+export { parseObjectCsv, KOLOMMEN, type ImportRegel };
 import { and, eq, inArray } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { fasen, objectImports, objecten, raakvlakKanten, registraties, registratieKoppelingen } from "@/db/schema";
@@ -7,91 +8,11 @@ import { logHistorie } from "./historie";
 import { effectieveEigenaarUit, laadObjecten, nakomelingenUit } from "./objecten";
 import { BEVROREN, Fout, type Actor } from "./types";
 
-export type ImportRegel = {
-  code: string;
-  naam: string;
-  niveau: 0 | 1 | 2 | 3;
-  objecttype: string;
-  toepassing: string | null;
-  locatie: string | null;
-  ouderCode: string | null;
-  extern: boolean;
-  eigenaarOrganisatie: string | null;
-};
-
 export type ImportDiff = {
   nieuw: ImportRegel[];
   gewijzigd: { code: string; velden: string[] }[];
   verdwenen: { code: string; naam: string; aantalKoppelingen: number }[];
 };
-
-export const KOLOMMEN = [
-  "code",
-  "naam",
-  "niveau",
-  "objecttype",
-  "toepassing",
-  "locatie",
-  "ouder_code",
-  "extern",
-  "eigenaar_organisatie",
-] as const;
-
-const leegNaarNull = (s: string | undefined) => (s && s.trim() ? s.trim() : null);
-
-export function parseObjectCsv(tekst: string): { regels: ImportRegel[]; fouten: string[] } {
-  const res = Papa.parse<Record<string, string>>(tekst.replace(/^﻿/, "").trim(), {
-    header: true,
-    delimiter: ";",
-    skipEmptyLines: true,
-  });
-  const kop = res.meta.fields ?? [];
-  if (KOLOMMEN.some((k, i) => kop[i] !== k))
-    return { regels: [], fouten: [`Kopregel moet zijn: ${KOLOMMEN.join(";")}`] };
-
-  const fouten: string[] = [];
-  const regels: (ImportRegel & { regel: number })[] = [];
-  const gezien = new Set<string>();
-  res.data.forEach((r, i) => {
-    const regel = i + 2;
-    const code = (r.code ?? "").trim();
-    const niveau = Number(r.niveau);
-    if (!code || !(r.naam ?? "").trim()) return void fouten.push(`Regel ${regel}: code en naam zijn verplicht`);
-    if (gezien.has(code)) return void fouten.push(`Regel ${regel}: dubbele code "${code}"`);
-    gezien.add(code);
-    if (!Number.isInteger(niveau) || niveau < 0) return void fouten.push(`Regel ${regel}: ongeldig niveau`);
-    if (niveau > 3) return void fouten.push(`Regel ${regel}: niveau ${niveau} wordt niet ondersteund (alleen 0–3)`);
-    regels.push({
-      regel,
-      code,
-      naam: r.naam.trim(),
-      niveau: niveau as ImportRegel["niveau"],
-      objecttype: (r.objecttype ?? "").trim(),
-      toepassing: leegNaarNull(r.toepassing),
-      locatie: leegNaarNull(r.locatie),
-      ouderCode: leegNaarNull(r.ouder_code),
-      extern: (r.extern ?? "").trim().toLowerCase() === "ja",
-      eigenaarOrganisatie: leegNaarNull(r.eigenaar_organisatie),
-    });
-  });
-
-  const perCode = new Map(regels.map((r) => [r.code, r]));
-  for (const r of regels) {
-    if (r.niveau === 0) {
-      if (r.ouderCode) fouten.push(`Regel ${r.regel}: niveau 0 heeft geen bovenliggend object`);
-      continue;
-    }
-    if (!r.ouderCode) {
-      fouten.push(`Regel ${r.regel}: ouder_code ontbreekt`);
-      continue;
-    }
-    const ouder = perCode.get(r.ouderCode);
-    if (!ouder) fouten.push(`Regel ${r.regel}: onbekende ouder_code "${r.ouderCode}"`);
-    else if (ouder.niveau !== r.niveau - 1)
-      fouten.push(`Regel ${r.regel}: niveau ${r.niveau} kan niet direct onder niveau ${ouder.niveau}`);
-  }
-  return { regels: regels.map(({ regel: _r, ...rest }) => rest), fouten };
-}
 
 async function aantalKoppelingenPerObject(db: Db, objectIds: string[]): Promise<Map<string, number>> {
   if (!objectIds.length) return new Map();
